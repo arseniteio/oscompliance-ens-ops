@@ -1,0 +1,11 @@
+---
+profile: production
+exclude_paths:
+  - .venv/
+  - .ansible/
+  - collections/
+  - .cache/
+  - .github/
+# Every role shares the osc_ prefix so inventories set one family of variables.
+skip_list:
+  - var-naming[no-role-prefix]

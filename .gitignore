@@ -1,0 +1,22 @@
+# Local tooling
+/.venv/
+/.ansible/
+/collections/
+
+# Downloaded release artifacts, reports and diagnostics
+/.cache/
+/reports/
+/diagnostics/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+vault-password*
+.vault-pass*
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
