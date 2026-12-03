@@ -1,0 +1,31 @@
+---
+- name: Name the inventory roles of the host
+  ansible.builtin.set_fact:
+    osc_roles: "{{ group_names | intersect(osc_known_groups) }}"
+  vars:
+    osc_known_groups: [wazuh_master, wazuh_workers, wazuh_dashboards, wazuh_indexers, ens_agents_linux, ens_agents_windows, wazuh_docker]
+
+- name: Check that the host has one consistent role
+  ansible.builtin.assert:
+    that:
+      - osc_roles | length > 0
+      - not ('wazuh_docker' in osc_roles and osc_roles | length > 1)
+      - not ('wazuh_master' in osc_roles and 'wazuh_workers' in osc_roles)
+      - not ('ens_agents_linux' in osc_roles and (osc_roles | intersect(['wazuh_master', 'wazuh_workers'])) | length > 0)
+    fail_msg: >-
+      {{ inventory_hostname }} has the inventory roles {{ osc_roles }}. A Docker host has no other role, a manager is
+      either the master or a worker, and a manager is never an audited agent: the master audits itself.
+    quiet: true
+  when: osc_discover_strict | bool
+
+- name: Discover a Windows agent
+  ansible.builtin.include_tasks: windows.yml
+  when: "'ens_agents_windows' in osc_roles"
+
+- name: Discover a Docker host
+  ansible.builtin.include_tasks: docker.yml
+  when: "'wazuh_docker' in osc_roles"
+
+- name: Discover a Linux host
+  ansible.builtin.include_tasks: linux.yml
+  when: osc_roles | intersect(['ens_agents_windows', 'wazuh_docker']) | length == 0

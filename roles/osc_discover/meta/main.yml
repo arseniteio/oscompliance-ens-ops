@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  author: Quer System Informática
+  description: Detects the Wazuh role and versions of each host and checks them against the inventory.
+  license: AGPL-3.0-only
+  min_ansible_version: "2.17"
+  platforms:
+    - name: EL
+      versions: [all]
+    - name: Ubuntu
+      versions: [all]
+    - name: Windows
+      versions: [all]
+dependencies:
+  - role: osc_common

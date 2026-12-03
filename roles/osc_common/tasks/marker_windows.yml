@@ -1,0 +1,11 @@
+---
+- name: Write the release marker
+  ansible.windows.win_copy:
+    dest: '{{ osc_windows_ops_dir }}\release.json'
+    content: "{{ osc_marker | to_nice_json }}"
+  vars:
+    osc_marker:
+      version: "{{ osc_version }}"
+      previous: "{{ osc_host.release if osc_host.release not in ['', osc_version] else osc_host.previous_release }}"
+      role: "{{ osc_host.role }}"
+      updated: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"

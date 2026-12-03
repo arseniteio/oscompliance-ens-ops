@@ -1,0 +1,41 @@
+---
+# Runs a release script as root with its settings and secrets in a file that
+# only root can read and that is removed afterwards. Passing them through the
+# task environment would show them in the process list and in -vvv output.
+#
+# Inputs: osc_run_argv (script and arguments, relative to osc_run_chdir),
+# osc_run_chdir, osc_run_env (a dict; empty values are left out),
+# osc_run_label, and osc_run_tolerate_failure when the caller judges the
+# result itself.
+- name: Run {{ osc_run_label }}
+  block:
+    - name: Write the settings file of {{ osc_run_label }}
+      ansible.builtin.copy:
+        dest: "{{ osc_ops_dir }}/run.env"
+        content: |
+          {% for key, value in osc_run_env.items() if value | string | length > 0 %}
+          {{ key }}={{ value | string | quote }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Execute {{ osc_run_label }}
+      ansible.builtin.command:
+        argv: "{{ ['bash', '-c', 'set -a; . \"$0\"; set +a; rm -f \"$0\"; exec bash \"$@\"', osc_ops_dir ~ '/run.env'] + osc_run_argv }}"
+        chdir: "{{ osc_run_chdir }}"
+      register: osc_run_result
+      changed_when: true
+      failed_when: osc_run_result.rc != 0 and not osc_run_tolerate_failure | default(false) | bool
+
+  always:
+    - name: Remove the settings file of {{ osc_run_label }}
+      ansible.builtin.file:
+        path: "{{ osc_ops_dir }}/run.env"
+        state: absent
+
+    - name: Show the output of {{ osc_run_label }}
+      ansible.builtin.debug:
+        var: osc_run_result.stdout_lines
+      when: osc_run_result.stdout_lines is defined

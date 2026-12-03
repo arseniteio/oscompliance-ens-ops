@@ -1,0 +1,132 @@
+---
+# Release of OSCompliance ENS and Power ENS to install. Both projects publish
+# the same version number, and every host of a run gets this one.
+osc_version: ""
+osc_repo_url: https://github.com/arseniteio
+
+# github downloads the release assets on the controller. local takes them from
+# osc_artifact_local_dir, laid out as <dir>/oscompliance-ens-wazuh/ and
+# <dir>/power-ens-wazuh/, each with its own SHA256SUMS: for hosts without
+# Internet access and for release candidates built with make dist.
+osc_artifact_source: github
+osc_artifact_local_dir: ""
+osc_artifact_cache: "{{ playbook_dir }}/../.cache/artifacts"
+
+# Releases this repository was tested with. Any other release needs
+# osc_allow_untested_release.
+osc_tested_releases: ["2.1.0"]
+osc_allow_untested_release: false
+
+# The plugin zip is built per OpenSearch Dashboards version.
+osc_wazuh_versions: ["4.14.7", "4.14.8", "4.14.9"]
+osc_osd_for_wazuh:
+  "4.14.7": "2.19.5"
+  "4.14.8": "2.19.6"
+  "4.14.9": "2.19.6"
+
+# Wazuh paths. Change them only for a non-default Wazuh installation.
+osc_ossec_dir: /var/ossec
+osc_dashboard_dir: /usr/share/wazuh-dashboard
+osc_indexer_certs_dir: /etc/wazuh-indexer/certs
+osc_filebeat_conf: /etc/filebeat/filebeat.yml
+
+# Paths written by the installers of the release.
+osc_conf_dir: /etc/oscompliance
+osc_state_dir: /var/lib/oscompliance
+osc_log_dir: /var/log/oscompliance
+osc_bin_dir: /usr/local/bin
+
+# Paths owned by this repository.
+osc_ops_dir: /var/lib/oscompliance-ops
+osc_backup_dir: /var/backups/oscompliance-ops
+osc_backup_keep: 5
+osc_windows_ops_dir: 'C:\ProgramData\oscompliance-ops'
+osc_windows_install_dir: 'C:\Program Files\OSCompliance'
+osc_windows_data_dir: 'C:\ProgramData\oscompliance'
+osc_windows_wazuh_dir: 'C:\Program Files (x86)\ossec-agent'
+
+# Indexers the engine writes to. Empty lets install.sh read them from
+# filebeat.yml on the master.
+osc_indexer_urls: ""
+osc_indexer_ca: ""
+
+# Group the audited machines ask the engine to join. It must be in the ENS
+# scope of the configuration.
+osc_agent_group: ens
+
+# Agents after the canary: a number or a percentage per batch.
+osc_agent_batch: "20%"
+
+# Without these, an auditd or cron service that is not active is a warning.
+osc_require_auditd: false
+osc_require_cron: true
+
+# Reinstall even when the host already runs the release.
+osc_force_reinstall: false
+osc_allow_downgrade: false
+
+# Seconds a worker waits for the rules the master syncs.
+osc_worker_wait_seconds: 900
+
+# Minutes verify.yml waits for an engine pass and for new agents to join the
+# group.
+osc_verify_wait_minutes: 20
+
+# Secrets. Keep them in Ansible Vault or export them in the shell that runs
+# the playbook; never write them in the inventory in clear text.
+# Password of the Wazuh API administrator, wazuh-wui by default.
+osc_wazuh_api_admin_user: wazuh-wui
+osc_wazuh_api_admin_password: "{{ lookup('ansible.builtin.env', 'API_ADMIN_PASSWORD') }}"
+# Indexer admin password, needed only when the master has no admin.pem.
+osc_indexer_admin_password: "{{ lookup('ansible.builtin.env', 'INDEXER_ADMIN_PASSWORD') }}"
+# Passwords of the engine users oscompliance, needed on the first install and
+# when rotating them.
+osc_engine_indexer_password: "{{ lookup('ansible.builtin.env', 'OSC_INDEXER_PASSWORD') }}"
+osc_engine_api_password: "{{ lookup('ansible.builtin.env', 'OSC_WAZUH_API_PASSWORD') }}"
+
+# Docker deployments based on the official wazuh-docker single-node compose.
+# The override of the release fixes the image power-ens/wazuh-dashboard:local,
+# /usr/local/bin/oscompliance-engine and /etc/oscompliance/engine.env, so
+# osc_bin_dir and osc_conf_dir keep their defaults on a Docker host.
+osc_docker_dir: ""
+osc_docker_project: ""
+
+# Cache folder of one release on the controller.
+osc_release_cache: "{{ osc_artifact_cache }}/{{ osc_version }}"
+osc_package_name: "oscompliance-ens-wazuh-{{ osc_version }}-linux-{{ osc_host.arch | default('amd64') }}"
+osc_package_dir: "{{ osc_ops_dir }}/packages/{{ osc_version }}/{{ osc_package_name }}"
+
+# Seconds to wait for the first engine pass after an install or a restart.
+osc_engine_wait_seconds: 300
+
+# install.sh components of the master. Leave them unless the layout needs
+# another split, and record why.
+osc_master_components: [rules, audit, engine]
+
+# Configuration file the dashboard listen address is read from.
+osc_dashboard_conf: /etc/wazuh-dashboard/opensearch_dashboards.yml
+
+# Seconds install.sh agent waits for the group configuration when
+# osc_agent_group is empty.
+osc_agent_wait_seconds: 900
+osc_windows_package: "oscompliance-ens-wazuh-{{ osc_version }}-windows-amd64"
+osc_windows_package_dir: '{{ osc_windows_ops_dir }}\packages\{{ osc_version }}\{{ osc_windows_package }}'
+
+# Controller folders for verify reports and diagnostics archives.
+osc_reports_dir: "{{ playbook_dir }}/../reports"
+osc_diagnostics_dir: "{{ playbook_dir }}/../diagnostics"
+
+# With uninstall.yml on Windows, also delete C:\ProgramData\oscompliance.
+osc_uninstall_purge: false
+
+# diagnostics.yml turns this off so that a broken host is still inspected.
+osc_discover_strict: true
+
+# diagnostics.yml and verify.yml without a target release turn this off.
+osc_version_required: true
+
+# Free space preflight requires in /var on each Linux host, in MiB.
+osc_min_free_mb: 1024
+
+# Set by osc_release on the controller; every host reads it from there.
+osc_artifacts: "{{ hostvars['localhost'].osc_release_artifacts }}"

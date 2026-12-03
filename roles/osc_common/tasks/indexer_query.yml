@@ -1,0 +1,35 @@
+---
+# Queries the indexer from the master or the Docker host as the engine user.
+# The credentials reach curl on stdin, never on its command line.
+#
+# Inputs: osc_query_path, osc_query_body (optional dict). Output:
+# osc_query_result, the parsed JSON answer, or {} when the call failed.
+- name: Resolve the engine indexer settings
+  ansible.builtin.include_tasks: engine_settings.yml
+
+- name: Read the engine credentials
+  ansible.builtin.slurp:
+    src: "{{ osc_conf_dir }}/engine.env"
+  register: osc_engine_env
+  failed_when: false
+  no_log: true
+
+- name: Query the indexer
+  ansible.builtin.command:
+    argv: >-
+      {{ ['curl', '-sS', '--max-time', '30', '-K', '-', '--cacert', osc_engine_indexer.ca, '-H', 'Content-Type: application/json']
+         + (['--resolve', osc_engine_indexer.resolve] if osc_engine_indexer.resolve else [])
+         + (['-X', 'POST', '--data-binary', osc_query_body | to_json] if osc_query_body is defined else [])
+         + [osc_engine_indexer.url ~ '/' ~ osc_query_path] }}
+    stdin: 'user = "oscompliance:{{ osc_password }}"'
+  register: osc_query_raw
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  vars:
+    osc_password: "{{ (osc_engine_env.content | default('') | b64decode | regex_search('(?m)^OSC_INDEXER_PASSWORD=(.*)$', '\\1') or [''])[0] }}"
+
+- name: Parse the indexer answer
+  ansible.builtin.set_fact:
+    osc_query_result: "{{ osc_query_raw.stdout | from_json if osc_query_raw.rc == 0 and osc_query_raw.stdout is match('\\s*\\{') else {} }}"

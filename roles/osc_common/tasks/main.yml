@@ -1,0 +1,22 @@
+---
+- name: Check that the release is pinned
+  ansible.builtin.assert:
+    that:
+      - osc_version is match('^[0-9]+\\.[0-9]+\\.[0-9]+$')
+    fail_msg: "Set osc_version to a release such as 2.1.0, without the v. The latest release is never resolved on its own."
+    quiet: true
+  run_once: true
+  delegate_to: localhost
+  when: osc_version_required | bool
+
+- name: Check that the release was tested with this repository
+  ansible.builtin.assert:
+    that:
+      - osc_version in osc_tested_releases or osc_allow_untested_release | bool
+    fail_msg: >-
+      Release {{ osc_version }} is not in osc_tested_releases ({{ osc_tested_releases | join(', ') }}).
+      Test it in a lab first, then set osc_allow_untested_release=true.
+    quiet: true
+  run_once: true
+  delegate_to: localhost
+  when: osc_version_required | bool

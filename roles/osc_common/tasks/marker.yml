@@ -1,0 +1,16 @@
+---
+# Records the release this repository installed on the host, and the one
+# before it, for reports and for rollback.yml.
+- name: Write the release marker
+  ansible.builtin.copy:
+    dest: "{{ osc_ops_dir }}/release.json"
+    content: "{{ osc_marker | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    osc_marker:
+      version: "{{ osc_version }}"
+      previous: "{{ osc_host.release if osc_host.release not in ['', osc_version] else osc_host.previous_release }}"
+      role: "{{ osc_host.role }}"
+      updated: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"

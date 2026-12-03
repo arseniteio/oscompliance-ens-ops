@@ -1,0 +1,9 @@
+---
+- name: Refuse a downgrade unless it is asked for
+  ansible.builtin.assert:
+    that:
+      - osc_host.release == '' or osc_version is version(osc_host.release, '>=') or osc_allow_downgrade | bool
+    fail_msg: >-
+      {{ inventory_hostname }} runs release {{ osc_host.release }} and the target is {{ osc_version }}.
+      Use playbooks/rollback.yml, or set osc_allow_downgrade=true.
+    quiet: true

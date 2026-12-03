@@ -1,0 +1,24 @@
+---
+# Imported by every other playbook. It changes nothing.
+- name: Discover the Wazuh role and versions of every host
+  hosts: all
+  become: "{{ 'ens_agents_windows' not in group_names }}"
+  gather_facts: true
+  gather_subset: [min]
+  roles:
+    - role: osc_discover
+
+- name: Check the topology of the inventory
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check that there is one engine host
+      ansible.builtin.assert:
+        that:
+          - (groups['wazuh_master'] | default([]) | length) + (groups['wazuh_docker'] | default([]) | length) == 1
+        fail_msg: >-
+          The inventory needs exactly one host in wazuh_master (packages) or in wazuh_docker (Docker): the engine runs
+          once per deployment. Found wazuh_master {{ groups['wazuh_master'] | default([]) }} and
+          wazuh_docker {{ groups['wazuh_docker'] | default([]) }}.
+        quiet: true
+      when: osc_discover_strict | default(true) | bool

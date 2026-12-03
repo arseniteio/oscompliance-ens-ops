@@ -1,0 +1,167 @@
+---
+- name: Find the Wazuh and OSCompliance files
+  ansible.builtin.stat:
+    path: "{{ item.value }}"
+    get_checksum: "{{ item.key in ['agent_bin', 'engine_bin', 'rules'] }}"
+    checksum_algorithm: sha256
+  loop: "{{ osc_probe_paths | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: osc_probe
+  vars:
+    osc_probe_paths:
+      analysisd: "{{ osc_ossec_dir }}/bin/wazuh-analysisd"
+      client_keys: "{{ osc_ossec_dir }}/etc/client.keys"
+      dashboard: "{{ osc_dashboard_dir }}/package.json"
+      wazuh_app: "{{ osc_dashboard_dir }}/plugins/wazuh/package.json"
+      plugin: "{{ osc_dashboard_dir }}/plugins/powerEns/opensearch_dashboards.json"
+      indexer: /usr/share/wazuh-indexer
+      agent_bin: "{{ osc_bin_dir }}/oscompliance-agent"
+      engine_bin: "{{ osc_bin_dir }}/oscompliance-engine"
+      engine_env: "{{ osc_conf_dir }}/engine.env"
+      rules: "{{ osc_ossec_dir }}/etc/rules/oscompliance_facts_rules.xml"
+      admin_cert: "{{ osc_indexer_certs_dir }}/admin.pem"
+      marker: "{{ osc_ops_dir }}/release.json"
+
+- name: Index the probes by name
+  ansible.builtin.set_fact:
+    osc_found: "{{ dict(osc_probe.results | map(attribute='item.key') | zip(osc_probe.results | map(attribute='stat'))) }}"
+
+- name: Read the Wazuh version
+  ansible.builtin.command: "{{ osc_ossec_dir }}/bin/wazuh-control info"
+  register: osc_wazuh_info
+  changed_when: false
+  check_mode: false
+  when: osc_found.analysisd.exists or osc_found.client_keys.exists
+
+- name: Read the cluster section of the manager
+  ansible.builtin.slurp:
+    src: "{{ osc_ossec_dir }}/etc/ossec.conf"
+  register: osc_ossec_conf
+  when: osc_found.analysisd.exists
+
+- name: Read the agent identity
+  ansible.builtin.shell:
+    cmd: set -o pipefail && awk 'NF >= 2 { print $1, $2; exit }' {{ osc_ossec_dir }}/etc/client.keys
+    executable: /bin/bash
+  register: osc_agent_identity
+  changed_when: false
+  check_mode: false
+  when: osc_found.client_keys.exists and not osc_found.analysisd.exists
+
+- name: Read the dashboard versions
+  ansible.builtin.slurp:
+    src: "{{ item.value }}"
+  loop: "{{ osc_dashboard_files | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: osc_dashboard_versions
+  when: osc_found[item.key].exists
+  vars:
+    osc_dashboard_files:
+      dashboard: "{{ osc_dashboard_dir }}/package.json"
+      wazuh_app: "{{ osc_dashboard_dir }}/plugins/wazuh/package.json"
+      plugin: "{{ osc_dashboard_dir }}/plugins/powerEns/opensearch_dashboards.json"
+
+- name: Read the release marker
+  ansible.builtin.slurp:
+    src: "{{ osc_ops_dir }}/release.json"
+  register: osc_marker_raw
+  when: osc_found.marker.exists
+
+- name: Parse the release marker
+  ansible.builtin.include_tasks: marker.yml
+
+- name: Record what the host is
+  ansible.builtin.set_fact:
+    osc_host: "{{ osc_detected }}"
+  vars:
+    osc_cluster: "{{ (osc_ossec_conf.content | b64decode | regex_search('(?s)<cluster>.*?</cluster>')) if osc_ossec_conf.content is defined else '' }}"
+    osc_versions: >-
+      {{ dict(osc_dashboard_versions.results | selectattr('content', 'defined') | map(attribute='item.key')
+      | zip(osc_dashboard_versions.results | selectattr('content', 'defined')
+      | map(attribute='content') | map('b64decode') | map('from_json') | map(attribute='version'))) }}
+    osc_identity: "{{ (osc_agent_identity.stdout | default('')).split() }}"
+    osc_detected:
+      platform: linux
+      roles: "{{ osc_roles }}"
+      role: "{{ osc_roles | join(',') }}"
+      arch: "{{ {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}[ansible_facts.architecture] | default('unsupported') }}"
+      manager: "{{ osc_found.analysisd.exists }}"
+      worker: "{{ osc_cluster is search('<disabled>\\s*no\\s*</disabled>') and osc_cluster is search('<node_type>\\s*worker\\s*</node_type>') }}"
+      agent: "{{ osc_found.client_keys.exists and not osc_found.analysisd.exists }}"
+      dashboard: "{{ osc_found.dashboard.exists }}"
+      indexer: "{{ osc_found.indexer.exists }}"
+      wazuh_version: "{{ (osc_wazuh_info.stdout | default('') | regex_search('WAZUH_VERSION=\"?v?([0-9.]+)', '\\1') or [''])[0] }}"
+      osd_version: "{{ osc_versions.dashboard | default('') }}"
+      dashboard_wazuh_version: "{{ (osc_versions.wazuh_app | default('') | regex_search('^[0-9]+\\.[0-9]+\\.[0-9]+') or '') }}"
+      plugin_version: "{{ osc_versions.plugin | default('') }}"
+      agent_id: "{{ osc_identity[0] | default('') }}"
+      agent_name: "{{ osc_identity[1] | default('') }}"
+      agent_sha: "{{ osc_found.agent_bin.checksum | default('') }}"
+      engine_sha: "{{ osc_found.engine_bin.checksum | default('') }}"
+      rules_sha: "{{ osc_found.rules.checksum | default('') }}"
+      engine_env: "{{ osc_found.engine_env.exists }}"
+      admin_cert: "{{ osc_found.admin_cert.exists }}"
+      release: "{{ osc_marker_found.version | default('') }}"
+      previous_release: "{{ osc_marker_found.previous | default('') }}"
+
+- name: Check the host against its inventory role
+  ansible.builtin.assert:
+    that: "{{ item.that }}"
+    fail_msg: "{{ inventory_hostname }}: {{ item.message }}"
+    quiet: true
+  loop: "{{ osc_role_checks | selectattr('group', 'in', osc_roles) }}"
+  loop_control:
+    label: "{{ item.group }}"
+  vars:
+    osc_role_checks:
+      - group: wazuh_master
+        that: [osc_host.manager, not osc_host.worker]
+        message: "the inventory says master, but the host has no Wazuh manager in {{ osc_ossec_dir }} or its cluster node_type is worker"
+      - group: wazuh_workers
+        that: [osc_host.manager, osc_host.worker]
+        message: "the inventory says worker, but the host has no Wazuh manager or its cluster is not an enabled worker"
+      - group: wazuh_dashboards
+        that: [osc_host.dashboard]
+        message: "the inventory says dashboard, but {{ osc_dashboard_dir }}/package.json does not exist"
+      - group: wazuh_indexers
+        that: [osc_host.indexer]
+        message: "the inventory says indexer, but /usr/share/wazuh-indexer does not exist"
+      - group: ens_agents_linux
+        that: [osc_host.agent, osc_host.agent_id != '']
+        message: "the inventory says audited agent, but there is no enrolled Wazuh agent (client.keys) or the host is a manager"
+  when: osc_discover_strict | bool
+
+- name: Check the Wazuh version of the managers
+  ansible.builtin.assert:
+    that:
+      - osc_host.wazuh_version in osc_wazuh_versions
+    fail_msg: "{{ inventory_hostname }} runs Wazuh {{ osc_host.wazuh_version | default('unknown', true) }}; supported: {{ osc_wazuh_versions | join(', ') }}"
+    quiet: true
+  when:
+    - osc_discover_strict | bool
+    - osc_host.manager
+
+- name: Check the OpenSearch Dashboards version
+  ansible.builtin.assert:
+    that:
+      - osc_host.osd_version in osc_osd_for_wazuh.values()
+      - osc_host.dashboard_wazuh_version == '' or osc_osd_for_wazuh[osc_host.dashboard_wazuh_version] | default('') == osc_host.osd_version
+    fail_msg: >-
+      {{ inventory_hostname }} runs OpenSearch Dashboards {{ osc_host.osd_version }} with the Wazuh app
+      {{ osc_host.dashboard_wazuh_version }}; supported pairs: {{ osc_osd_for_wazuh }}
+    quiet: true
+  when:
+    - osc_discover_strict | bool
+    - "'wazuh_dashboards' in osc_roles"
+
+- name: Check the architecture
+  ansible.builtin.assert:
+    that:
+      - osc_host.arch in ['amd64', 'arm64']
+    fail_msg: "{{ inventory_hostname }}: unsupported architecture {{ ansible_facts.architecture }}"
+    quiet: true
+  when:
+    - osc_discover_strict | bool
+    - osc_roles | intersect(['wazuh_master', 'wazuh_workers', 'ens_agents_linux']) | length > 0

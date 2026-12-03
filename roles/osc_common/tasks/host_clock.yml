@@ -1,0 +1,9 @@
+---
+# Reads the clock of the host, so that times compared with its logs and files
+# do not depend on the controller clock.
+- name: Read the host clock
+  ansible.builtin.command:
+    argv: [date, +%s]
+  register: osc_host_clock
+  changed_when: false
+  check_mode: false

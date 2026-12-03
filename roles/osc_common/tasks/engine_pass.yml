@@ -1,0 +1,26 @@
+---
+# Waits for an engine pass logged after osc_engine_since (epoch seconds on
+# the host). The engine logs one pass line per ENS system: osc_engine_pass is
+# the first one with an error, or else the last one.
+- name: Wait for an engine pass
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      {% if osc_host.platform == 'docker' %}docker logs --since {{ osc_engine_since }} {{ (osc_docker_project ~ '-oscompliance.engine-1') | quote }} 2>&1
+      {% else %}journalctl -u oscompliance-engine --since @{{ osc_engine_since }} -o cat --no-pager{% endif %}
+      | { grep -E '^\{.*"msg":"pass"' || true; }
+    executable: /bin/bash
+  register: osc_engine_log
+  until: osc_engine_log.stdout | length > 0
+  retries: "{{ (osc_engine_wait_seconds | int / 15) | round(0, 'ceil') | int }}"
+  delay: 15
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Publish the engine pass
+  ansible.builtin.set_fact:
+    osc_engine_pass: "{{ osc_failed[0] if osc_failed else (osc_passes[-1] if osc_passes else {}) }}"
+  vars:
+    osc_passes: "{{ osc_engine_log.stdout_lines | map('from_json') | list }}"
+    osc_failed: "{{ osc_passes | selectattr('error', 'defined') | list }}"

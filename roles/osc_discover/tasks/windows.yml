@@ -1,0 +1,68 @@
+---
+- name: Inspect the Wazuh agent and the OSCompliance agent
+  ansible.windows.win_powershell:
+    parameters:
+      WazuhDir: "{{ osc_windows_wazuh_dir }}"
+      Binary: '{{ osc_windows_install_dir }}\oscompliance-agent.exe'
+      Marker: '{{ osc_windows_ops_dir }}\release.json'
+    script: |
+      param([string]$WazuhDir, [string]$Binary, [string]$Marker)
+      $Ansible.Changed = $false
+      $keys = Join-Path $WazuhDir 'client.keys'
+      $identity = @()
+      if (Test-Path -LiteralPath $keys) {
+        $identity = @((Get-Content -LiteralPath $keys | Where-Object { $_.Trim() } | Select-Object -First 1) -split '\s+')
+      }
+      $version = ''
+      foreach ($name in 'VERSION.json', 'VERSION') {
+        $path = Join-Path $WazuhDir $name
+        if (Test-Path -LiteralPath $path) {
+          $raw = Get-Content -Raw -LiteralPath $path
+          if ($raw -match 'v?(\d+\.\d+\.\d+)') { $version = $Matches[1]; break }
+        }
+      }
+      [ordered]@{
+        wazuh_conf = Test-Path -LiteralPath (Join-Path $WazuhDir 'ossec.conf')
+        agent_id = if ($identity.Count -ge 2) { $identity[0] } else { '' }
+        agent_name = if ($identity.Count -ge 2) { $identity[1] } else { '' }
+        wazuh_version = $version
+        powershell = $PSVersionTable.PSVersion.ToString()
+        arch = $env:PROCESSOR_ARCHITECTURE
+        agent_sha = if (Test-Path -LiteralPath $Binary) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Binary).Hash.ToLower() } else { '' }
+        marker = if (Test-Path -LiteralPath $Marker) { Get-Content -Raw -LiteralPath $Marker | ConvertFrom-Json } else { $null }
+      }
+  register: osc_windows_probe
+  check_mode: false
+
+- name: Record what the host is
+  ansible.builtin.set_fact:
+    osc_host:
+      platform: windows
+      roles: "{{ osc_roles }}"
+      role: "{{ osc_roles | join(',') }}"
+      arch: "{{ 'amd64' if osc_probe.arch == 'AMD64' else osc_probe.arch | lower }}"
+      agent: "{{ osc_probe.wazuh_conf and osc_probe.agent_id != '' }}"
+      manager: false
+      worker: false
+      dashboard: false
+      wazuh_version: "{{ osc_probe.wazuh_version }}"
+      powershell: "{{ osc_probe.powershell }}"
+      agent_id: "{{ osc_probe.agent_id }}"
+      agent_name: "{{ osc_probe.agent_name }}"
+      agent_sha: "{{ osc_probe.agent_sha }}"
+      release: "{{ (osc_probe.marker or {}).version | default('') }}"
+      previous_release: "{{ (osc_probe.marker or {}).previous | default('') }}"
+  vars:
+    osc_probe: "{{ osc_windows_probe.output[0] }}"
+
+- name: Check the Windows agent prerequisites
+  ansible.builtin.assert:
+    that:
+      - osc_host.agent
+      - osc_host.arch == 'amd64'
+      - osc_host.powershell is version('5.1', '>=')
+    fail_msg: >-
+      {{ inventory_hostname }} needs an enrolled Wazuh agent in {{ osc_windows_wazuh_dir }}, a 64-bit Windows and
+      PowerShell 5.1 or later; found agent {{ osc_host.agent }}, {{ osc_host.arch }}, PowerShell {{ osc_host.powershell }}
+    quiet: true
+  when: osc_discover_strict | bool

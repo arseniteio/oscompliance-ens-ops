@@ -1,0 +1,17 @@
+---
+# The dashboard listens on server.host and server.port of its configuration;
+# the installation assistant sets server.host to the node address on
+# distributed deployments, so 127.0.0.1 does not always answer.
+- name: Read the dashboard listen address
+  ansible.builtin.slurp:
+    src: "{{ osc_dashboard_conf }}"
+  register: osc_dashboard_settings
+  failed_when: false
+
+- name: Publish the dashboard URL
+  ansible.builtin.set_fact:
+    osc_dashboard_url: "https://{{ osc_listen_host }}:{{ osc_settings['server.port'] | default(5601) }}"
+  vars:
+    osc_settings: "{{ osc_dashboard_settings.content | default('') | b64decode | from_yaml or {} }}"
+    osc_bind: "{{ osc_settings['server.host'] | default('127.0.0.1') | string }}"
+    osc_listen_host: "{{ '127.0.0.1' if osc_bind in ['0.0.0.0', '::', 'localhost'] else osc_bind }}"

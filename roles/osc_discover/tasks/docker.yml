@@ -1,0 +1,99 @@
+---
+- name: Check the Docker deployment settings
+  ansible.builtin.assert:
+    that:
+      - osc_docker_dir | length > 0
+      - osc_docker_project | length > 0
+    fail_msg: "{{ inventory_hostname }}: set osc_docker_dir (the folder of docker-compose.yml) and osc_docker_project (docker compose ls)"
+    quiet: true
+  when: osc_discover_strict | bool
+
+- name: Find the compose files and the engine files
+  ansible.builtin.stat:
+    path: "{{ item.value }}"
+    get_checksum: "{{ item.key in ['engine_bin', 'override'] }}"
+    checksum_algorithm: sha256
+  loop: "{{ osc_probe_paths | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: osc_probe
+  vars:
+    osc_probe_paths:
+      compose: "{{ osc_docker_dir }}/docker-compose.yml"
+      override: "{{ osc_docker_dir }}/docker-compose.override.yml"
+      certs: "{{ osc_docker_dir }}/config/wazuh_indexer_ssl_certs/root-ca.pem"
+      engine_bin: "{{ osc_bin_dir }}/oscompliance-engine"
+      engine_env: "{{ osc_conf_dir }}/engine.env"
+      marker: "{{ osc_ops_dir }}/release.json"
+
+- name: Index the probes by name
+  ansible.builtin.set_fact:
+    osc_found: "{{ dict(osc_probe.results | map(attribute='item.key') | zip(osc_probe.results | map(attribute='stat'))) }}"
+
+- name: Read the versions inside the containers
+  ansible.builtin.command:
+    argv: "{{ ['docker', 'exec', osc_docker_project ~ '-' ~ item.value.service ~ '-1'] + item.value.argv }}"
+  loop: "{{ osc_container_probes | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: osc_container_versions
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  vars:
+    osc_container_probes:
+      wazuh: { service: wazuh.manager, argv: ["{{ osc_ossec_dir }}/bin/wazuh-control", info] }
+      rules: { service: wazuh.manager, argv: [sha256sum, "{{ osc_ossec_dir }}/etc/rules/oscompliance_facts_rules.xml"] }
+      dashboard: { service: wazuh.dashboard, argv: [cat, "{{ osc_dashboard_dir }}/package.json"] }
+      plugin: { service: wazuh.dashboard, argv: [cat, "{{ osc_dashboard_dir }}/plugins/powerEns/opensearch_dashboards.json"] }
+
+- name: Read the release marker
+  ansible.builtin.slurp:
+    src: "{{ osc_ops_dir }}/release.json"
+  register: osc_marker_raw
+  when: osc_found.marker.exists
+
+- name: Parse the release marker
+  ansible.builtin.include_tasks: marker.yml
+
+- name: Record what the host is
+  ansible.builtin.set_fact:
+    osc_host:
+      platform: docker
+      roles: "{{ osc_roles }}"
+      role: "{{ osc_roles | join(',') }}"
+      arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}[ansible_facts.architecture] | default('unsupported') }}"
+      manager: false
+      worker: false
+      dashboard: false
+      agent: false
+      compose: "{{ osc_found.compose.exists }}"
+      certs: "{{ osc_found.certs.exists }}"
+      override_sha: "{{ osc_found.override.checksum | default('') }}"
+      engine_sha: "{{ osc_found.engine_bin.checksum | default('') }}"
+      engine_env: "{{ osc_found.engine_env.exists }}"
+      manager_up: "{{ osc_out.wazuh.rc == 0 }}"
+      wazuh_version: "{{ (osc_out.wazuh.stdout | regex_search('WAZUH_VERSION=\"?v?([0-9.]+)', '\\1') or [''])[0] }}"
+      rules_sha: "{{ osc_out.rules.stdout.split() | first | default('') if osc_out.rules.rc == 0 else '' }}"
+      osd_version: "{{ (osc_out.dashboard.stdout | from_json).version if osc_out.dashboard.rc == 0 else '' }}"
+      plugin_version: "{{ (osc_out.plugin.stdout | from_json).version if osc_out.plugin.rc == 0 else '' }}"
+      release: "{{ osc_marker_found.version | default('') }}"
+      previous_release: "{{ osc_marker_found.previous | default('') }}"
+  vars:
+    osc_out: "{{ dict(osc_container_versions.results | map(attribute='item.key') | zip(osc_container_versions.results)) }}"
+
+- name: Check the Docker deployment
+  ansible.builtin.assert:
+    that:
+      - osc_host.compose
+      - osc_host.certs
+      - osc_host.manager_up
+      - osc_host.wazuh_version in osc_wazuh_versions
+      - osc_osd_for_wazuh[osc_host.wazuh_version] | default('') == osc_host.osd_version
+    fail_msg: >-
+      {{ inventory_hostname }} needs the official single-node compose in {{ osc_docker_dir }} with
+      config/wazuh_indexer_ssl_certs, a running {{ osc_docker_project }}-wazuh.manager-1 on Wazuh
+      {{ osc_wazuh_versions | join(', ') }} and the matching dashboard. Found Wazuh
+      {{ osc_host.wazuh_version | default('none', true) }}, OpenSearch Dashboards {{ osc_host.osd_version | default('none', true) }}.
+    quiet: true
+  when: osc_discover_strict | bool

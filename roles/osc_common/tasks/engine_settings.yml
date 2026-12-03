@@ -1,0 +1,26 @@
+---
+# Resolves once how the engine reaches the indexer: from engine.conf on a
+# package install, from the names of the official compose file on Docker.
+- name: Read the engine indexer settings
+  ansible.builtin.slurp:
+    src: "{{ osc_conf_dir }}/engine.conf"
+  register: osc_engine_conf
+  failed_when: false
+  when: osc_host.platform == 'linux'
+
+- name: Publish the engine indexer settings
+  ansible.builtin.set_fact:
+    osc_engine_indexer: "{{ osc_docker_settings if osc_host.platform == 'docker' else osc_package_settings }}"
+  vars:
+    osc_conf: "{{ osc_engine_conf.content | default('') | b64decode }}"
+    osc_docker_certs: "{{ osc_docker_dir }}/config/wazuh_indexer_ssl_certs"
+    osc_docker_settings:
+      url: https://wazuh.indexer:9200
+      resolve: wazuh.indexer:9200:127.0.0.1
+      ca: "{{ osc_docker_certs }}/root-ca.pem"
+      certs: "{{ osc_docker_certs }}"
+    osc_package_settings:
+      url: "{{ (osc_conf | regex_search('(?m)^OSC_INDEXER_URLS=([^,\n]*)', '\\1') or ['https://127.0.0.1:9200'])[0] }}"
+      resolve: ""
+      ca: "{{ (osc_conf | regex_search('(?m)^OSC_INDEXER_CA=(.*)$', '\\1') or [osc_indexer_certs_dir ~ '/root-ca.pem'])[0] }}"
+      certs: "{{ osc_indexer_certs_dir }}"

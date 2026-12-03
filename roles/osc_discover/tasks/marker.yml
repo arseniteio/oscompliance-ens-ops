@@ -1,0 +1,4 @@
+---
+- name: Parse the release marker
+  ansible.builtin.set_fact:
+    osc_marker_found: "{{ osc_marker_raw.content | b64decode | from_json if osc_marker_raw is not skipped and osc_marker_raw.content is defined else {} }}"
