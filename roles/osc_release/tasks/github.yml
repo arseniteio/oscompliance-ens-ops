@@ -1,0 +1,20 @@
+---
+- name: Download the checksum lists
+  ansible.builtin.get_url:
+    url: "{{ osc_repo_url }}/{{ item }}/releases/download/v{{ osc_version }}/SHA256SUMS"
+    dest: "{{ osc_release_cache }}/{{ item }}/SHA256SUMS"
+    mode: "0644"
+    force: true
+  loop: "{{ osc_assets | map('dirname') | unique }}"
+  check_mode: false
+
+- name: Download and verify the assets
+  ansible.builtin.get_url:
+    url: "{{ osc_repo_url }}/{{ item | dirname }}/releases/download/v{{ osc_version }}/{{ item | basename }}"
+    dest: "{{ osc_release_cache }}/{{ item }}"
+    checksum: "sha256:{{ osc_sum }}"
+    mode: "0644"
+  loop: "{{ osc_assets }}"
+  check_mode: false
+  vars:
+    osc_sum: "{{ lookup('ansible.builtin.template', 'checksum.j2', template_vars={'osc_asset': item}) | trim }}"

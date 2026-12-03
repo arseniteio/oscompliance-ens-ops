@@ -1,0 +1,7 @@
+---
+# Imported after discover.yml. It downloads to the controller only.
+- name: Fetch and verify the release assets on the controller
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: osc_release

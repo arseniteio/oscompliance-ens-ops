@@ -1,0 +1,50 @@
+---
+- name: List the assets the hosts need
+  ansible.builtin.set_fact:
+    osc_assets: "{{ osc_core_assets + osc_plugin_assets }}"
+  vars:
+    osc_hosts: "{{ groups['all'] | map('extract', hostvars) | selectattr('osc_host', 'defined') | map(attribute='osc_host') }}"
+    osc_linux_arches: >-
+      {{ osc_hosts | selectattr('platform', 'in', ['linux', 'docker'])
+      | rejectattr('roles', 'equalto', ['wazuh_indexers'])
+      | map(attribute='arch') | unique }}
+    osc_osd_versions: >-
+      {{ osc_hosts | selectattr('osd_version', 'defined') | selectattr('osd_version', '!=', '')
+      | selectattr('roles', 'contains', 'wazuh_dashboards') | map(attribute='osd_version') | list
+      + osc_hosts | selectattr('platform', 'equalto', 'docker') | map(attribute='osd_version') | list }}
+    osc_core_assets: >-
+      {{ osc_linux_arches | map('regex_replace', '^(.*)$', 'oscompliance-ens-wazuh/oscompliance-ens-wazuh-' ~ osc_version ~ '-linux-\1.tar.gz')
+      + (['oscompliance-ens-wazuh/oscompliance-ens-wazuh-' ~ osc_version ~ '-windows-amd64.zip']
+         if osc_hosts | selectattr('platform', 'equalto', 'windows') | list else []) }}
+    osc_plugin_assets: >-
+      {{ osc_osd_versions | unique | map('regex_replace', '^(.*)$', 'power-ens-wazuh/power-ens-wazuh-' ~ osc_version ~ '-osd-\1.zip')
+      + (['power-ens-wazuh/deploy-plugin.sh'] if osc_hosts | selectattr('roles', 'contains', 'wazuh_dashboards') | list else [])
+      + (['power-ens-wazuh/dashboard.Dockerfile'] if osc_hosts | selectattr('platform', 'equalto', 'docker') | list else []) }}
+
+- name: Create the cache folders
+  ansible.builtin.file:
+    path: "{{ osc_release_cache }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ osc_assets | map('dirname') | unique }}"
+
+- name: Fetch the release from GitHub
+  ansible.builtin.include_tasks: github.yml
+  when: osc_artifact_source == 'github'
+
+- name: Take the release from a local folder
+  ansible.builtin.include_tasks: local.yml
+  when: osc_artifact_source == 'local'
+
+- name: Check the artifact source
+  ansible.builtin.assert:
+    that:
+      - osc_artifact_source in ['github', 'local']
+    fail_msg: "osc_artifact_source is github or local, not {{ osc_artifact_source }}"
+    quiet: true
+
+- name: Publish the artifact paths for the other plays
+  ansible.builtin.set_fact:
+    osc_release_artifacts:
+      dir: "{{ osc_release_cache }}"
+      assets: "{{ osc_assets }}"

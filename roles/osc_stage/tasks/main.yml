@@ -1,0 +1,69 @@
+---
+# install.sh uses the package next to it only when root owns it and nobody
+# else can write to it, so the staging folders are root's and not writable by
+# group or others.
+- name: Create the staging folder
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ osc_ops_dir }}"
+    - "{{ osc_ops_dir }}/packages"
+    - "{{ osc_ops_dir }}/packages/{{ osc_version }}"
+
+- name: Copy the release package
+  ansible.builtin.copy:
+    src: "{{ osc_artifacts.dir }}/oscompliance-ens-wazuh/{{ osc_package_name }}.tar.gz"
+    dest: "{{ osc_ops_dir }}/packages/{{ osc_version }}/{{ osc_package_name }}.tar.gz"
+    owner: root
+    group: root
+    mode: "0600"
+  register: osc_package_copy
+
+- name: Unpack the release package
+  ansible.builtin.unarchive:
+    src: "{{ osc_ops_dir }}/packages/{{ osc_version }}/{{ osc_package_name }}.tar.gz"
+    dest: "{{ osc_ops_dir }}/packages/{{ osc_version }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "{{ osc_package_dir }}/VERSION"
+  when: not ansible_check_mode
+
+- name: Copy the plugin files next to the installer
+  ansible.builtin.copy:
+    src: "{{ osc_artifacts.dir }}/power-ens-wazuh/{{ item.name }}"
+    dest: "{{ osc_package_dir }}/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop: "{{ osc_plugin_files[osc_host.platform] }}"
+  when:
+    - "'wazuh_dashboards' in osc_host.roles or osc_host.platform == 'docker'"
+    - not ansible_check_mode
+  vars:
+    osc_plugin_zip: { name: "power-ens-wazuh-{{ osc_version }}-osd-{{ osc_host.osd_version }}.zip", mode: "0644" }
+    osc_plugin_files:
+      linux: ["{{ osc_plugin_zip }}", { name: deploy-plugin.sh, mode: "0755" }]
+      docker: ["{{ osc_plugin_zip }}", { name: dashboard.Dockerfile, mode: "0644" }]
+
+- name: Hash the files the installer will put in place
+  ansible.builtin.stat:
+    path: "{{ osc_package_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+  loop: [bin/oscompliance-agent, bin/oscompliance-engine, wazuh/oscompliance_facts_rules.xml]
+  register: osc_package_hashes
+  when: not ansible_check_mode
+
+- name: Publish the package facts
+  ansible.builtin.set_fact:
+    osc_package:
+      dir: "{{ osc_package_dir }}"
+      agent_sha: "{{ osc_hashes[0] }}"
+      engine_sha: "{{ osc_hashes[1] }}"
+      rules_sha: "{{ osc_hashes[2] }}"
+  vars:
+    osc_hashes: "{{ osc_package_hashes.results | default([]) | map(attribute='stat.checksum', default='') | list + ['', '', ''] }}"

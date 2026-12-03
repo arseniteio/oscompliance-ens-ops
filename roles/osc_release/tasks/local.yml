@@ -1,0 +1,34 @@
+---
+- name: Check the local release folder
+  ansible.builtin.assert:
+    that:
+      - osc_artifact_local_dir | length > 0
+    fail_msg: "osc_artifact_source is local: set osc_artifact_local_dir"
+    quiet: true
+
+- name: Copy the checksum lists and the assets into the cache
+  ansible.builtin.copy:
+    src: "{{ osc_artifact_local_dir }}/{{ item }}"
+    dest: "{{ osc_release_cache }}/{{ item }}"
+    mode: "0644"
+  loop: "{{ osc_assets | map('dirname') | unique | map('regex_replace', '$', '/SHA256SUMS') | list + osc_assets }}"
+  check_mode: false
+
+- name: Hash the assets
+  ansible.builtin.stat:
+    path: "{{ osc_release_cache }}/{{ item }}"
+    checksum_algorithm: sha256
+  loop: "{{ osc_assets }}"
+  register: osc_local_hashes
+
+- name: Verify the assets against SHA256SUMS
+  ansible.builtin.assert:
+    that:
+      - item.stat.checksum == osc_sum
+    fail_msg: "{{ item.item }}: sha256 {{ item.stat.checksum }} does not match SHA256SUMS ({{ osc_sum }})"
+    quiet: true
+  loop: "{{ osc_local_hashes.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  vars:
+    osc_sum: "{{ lookup('ansible.builtin.template', 'checksum.j2', template_vars={'osc_asset': item.item}) | trim }}"

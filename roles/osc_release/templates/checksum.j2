@@ -1,0 +1,2 @@
+{{ (lookup('ansible.builtin.file', osc_release_cache ~ '/' ~ (osc_asset | dirname) ~ '/SHA256SUMS')
+    | regex_search('(?m)^([0-9a-f]{64})\s+\*?' ~ (osc_asset | basename | regex_escape) ~ '$', '\\1') or ['not-listed'])[0] }}
