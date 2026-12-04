@@ -1,0 +1,95 @@
+---
+- name: Check that the Wazuh API answers
+  ansible.builtin.uri:
+    url: https://127.0.0.1:55000/
+    validate_certs: false
+    status_code: [200, 401]
+  check_mode: false
+
+- name: Find rules of other packages with the reserved IDs
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      grep -rlE 'id="11900[0-9]"' {{ osc_ossec_dir }}/etc/rules/ | grep -v '/oscompliance_facts_rules.xml$' || true
+    executable: /bin/bash
+  register: osc_rule_clash
+  changed_when: false
+  check_mode: false
+
+- name: Check the rule IDs
+  ansible.builtin.assert:
+    that:
+      - osc_rule_clash.stdout_lines | length == 0
+    fail_msg: "Rule IDs 119000 to 119009 are already used in {{ osc_rule_clash.stdout_lines | join(', ') }}"
+    quiet: true
+
+- name: Read the indexers from Filebeat
+  ansible.builtin.slurp:
+    src: "{{ osc_filebeat_conf }}"
+  register: osc_filebeat
+  failed_when: false
+  when: osc_indexer_urls | length == 0
+
+- name: Find the indexer CA the installer would use
+  ansible.builtin.stat:
+    path: /etc/filebeat/certs/root-ca.pem
+  register: osc_filebeat_ca
+
+- name: Resolve the indexers and their CA
+  ansible.builtin.set_fact:
+    osc_resolved_indexers: "{{ osc_indexer_list | map('regex_replace', '^(?!https?://)', 'https://') | list }}"
+    osc_resolved_ca: >-
+      {{ osc_indexer_ca if osc_indexer_ca | length > 0
+         else '/etc/filebeat/certs/root-ca.pem' if osc_filebeat_ca.stat.exists
+         else osc_indexer_certs_dir ~ '/root-ca.pem' }}
+  vars:
+    osc_filebeat_yaml: "{{ osc_filebeat.content | b64decode | from_yaml if osc_filebeat.content is defined else {} }}"
+    osc_filebeat_hosts: >-
+      {{ osc_filebeat_yaml['output.elasticsearch.hosts']
+         | default((osc_filebeat_yaml['output.elasticsearch'] | default({}))['hosts'] | default([])) }}
+    osc_indexer_list: "{{ osc_indexer_urls.split(',') if osc_indexer_urls | length > 0 else osc_filebeat_hosts }}"
+
+- name: Check that the indexers are known
+  ansible.builtin.assert:
+    that:
+      - osc_resolved_indexers | length > 0
+    fail_msg: "Cannot read the indexers from {{ osc_filebeat_conf }}: set osc_indexer_urls and osc_indexer_ca"
+    quiet: true
+
+- name: Check that an indexer answers with its CA
+  ansible.builtin.uri:
+    url: "{{ item }}"
+    ca_path: "{{ osc_resolved_ca }}"
+    status_code: [200, 401]
+    timeout: 10
+  loop: "{{ osc_resolved_indexers }}"
+  register: osc_indexer_probe
+  failed_when: false
+  check_mode: false
+
+- name: Check the indexer connection
+  ansible.builtin.assert:
+    that:
+      - osc_indexer_probe.results | selectattr('status', 'in', [200, 401]) | list | length > 0
+    fail_msg: >-
+      No indexer of {{ osc_resolved_indexers | join(', ') }} answers from {{ inventory_hostname }} with the CA
+      {{ osc_resolved_ca }}: {{ osc_indexer_probe.results | map(attribute='msg') | unique | join('; ') }}
+    quiet: true
+
+- name: List the cluster nodes
+  ansible.builtin.command:
+    argv: ["{{ osc_ossec_dir }}/bin/cluster_control", -l]
+  register: osc_cluster_nodes
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Compare the cluster workers with the inventory
+  ansible.builtin.set_fact:
+    osc_warnings: "{{ osc_warnings + [osc_message] }}"
+  vars:
+    osc_cluster_workers: "{{ osc_cluster_nodes.stdout_lines | select('search', '\\bworker\\b') | map('split') | map('first') | list }}"
+    osc_inventory_workers: "{{ groups['wazuh_workers'] | default([]) | map('extract', hostvars) | map(attribute='osc_wazuh_node_name', default='') | list }}"
+    osc_message: "cluster workers missing from wazuh_workers: {{ osc_unlisted | join(', ') }}"
+    osc_unlisted: "{{ osc_cluster_workers | difference(osc_inventory_workers) | difference(groups['wazuh_workers'] | default([])) }}"
+  when: osc_cluster_nodes.rc == 0 and osc_unlisted | length > 0

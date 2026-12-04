@@ -1,0 +1,66 @@
+---
+- name: Read the state of the services the agent relies on
+  ansible.builtin.shell:
+    cmd: |
+      for unit in wazuh-agent auditd cron crond; do
+        printf '%s=%s\n' "$unit" "$(systemctl is-active "$unit" 2>/dev/null || true)"
+      done
+    executable: /bin/bash
+  register: osc_agent_units
+  changed_when: false
+  check_mode: false
+
+- name: Find an authentication log among the Wazuh agent localfiles
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      grep -hE '<location>(/var/log/(auth\.log|secure))</location>|<log_format>journald</log_format>'
+      {{ osc_ossec_dir }}/etc/ossec.conf {{ osc_ossec_dir }}/etc/shared/agent.conf 2>/dev/null | head -n 1
+    executable: /bin/bash
+  register: osc_auth_log
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read whether SELinux is enforcing
+  ansible.builtin.command: getenforce
+  register: osc_selinux
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record the service states
+  ansible.builtin.set_fact:
+    osc_units: "{{ dict(osc_agent_units.stdout_lines | map('split', '=')) }}"
+
+- name: Check the Wazuh agent
+  ansible.builtin.assert:
+    that:
+      - osc_units['wazuh-agent'] == 'active'
+    fail_msg: "{{ inventory_hostname }}: wazuh-agent is {{ osc_units['wazuh-agent'] }}; the agent must be enrolled and running"
+    quiet: true
+
+- name: Check cron
+  ansible.builtin.assert:
+    that:
+      - osc_units.cron == 'active' or osc_units.crond == 'active'
+    fail_msg: "{{ inventory_hostname }}: no cron service is active, so the agent would never run on its own (cronie on RHEL)"
+    quiet: true
+  when: osc_require_cron | bool
+
+- name: Check auditd
+  ansible.builtin.assert:
+    that:
+      - osc_units.auditd == 'active'
+    fail_msg: "{{ inventory_hostname }}: auditd is {{ osc_units.auditd }}; op.acc.2 EV-06, op.acc.3 and op.acc.4 EV-04 and EV-07 need it"
+    quiet: true
+  when: osc_require_auditd | bool
+
+- name: Collect the warnings of the machine
+  ansible.builtin.set_fact:
+    osc_warnings: >-
+      {{ osc_warnings
+         + (['auditd is ' ~ osc_units.auditd ~ ': the audit evidences will not be evaluable'] if osc_units.auditd != 'active' else [])
+         + (['no cron service is active'] if osc_units.cron != 'active' and osc_units.crond != 'active' else [])
+         + (['no authentication log reaches Wazuh: the login evidences will not be evaluable'] if osc_auth_log.stdout | length == 0 else [])
+         + (['SELinux is enforcing: the installer runs restorecon'] if osc_selinux.stdout | default('') == 'Enforcing' else []) }}

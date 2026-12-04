@@ -1,0 +1,17 @@
+---
+- name: Read the Wazuh agent service
+  ansible.windows.win_service_info:
+    name: WazuhSvc
+  register: osc_wazuh_service
+
+- name: Check the Wazuh agent service
+  ansible.builtin.assert:
+    that:
+      - osc_wazuh_service.exists
+      - osc_wazuh_service.services[0].state == 'started'
+    fail_msg: "{{ inventory_hostname }}: the WazuhSvc service must exist and be running"
+    quiet: true
+
+- name: Warn that the Windows agent was tested in a lab only
+  ansible.builtin.set_fact:
+    osc_warnings: "{{ osc_warnings + ['the Windows agent was tested in a lab only: start with a test machine'] }}"

@@ -1,0 +1,18 @@
+---
+- name: Find python3 and the dashboard service
+  ansible.builtin.shell:
+    cmd: |
+      command -v python3 >/dev/null || echo "python3 is missing: deploy-plugin.sh needs it"
+      systemctl is-active -q wazuh-dashboard || echo "wazuh-dashboard is not active"
+      id wazuh-dashboard >/dev/null 2>&1 || echo "the wazuh-dashboard user does not exist"
+    executable: /bin/bash
+  register: osc_dashboard_problems
+  changed_when: false
+  check_mode: false
+
+- name: Check the dashboard
+  ansible.builtin.assert:
+    that:
+      - osc_dashboard_problems.stdout_lines | length == 0
+    fail_msg: "{{ inventory_hostname }}: {{ osc_dashboard_problems.stdout_lines | join('; ') }}"
+    quiet: true

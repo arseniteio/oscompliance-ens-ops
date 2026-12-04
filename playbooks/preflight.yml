@@ -1,0 +1,16 @@
+---
+# Read-only: run it before any change and when asked whether a deployment is
+# ready. It downloads the release to the controller and changes nothing on
+# the hosts.
+- name: Discover
+  ansible.builtin.import_playbook: discover.yml
+
+- name: Release
+  ansible.builtin.import_playbook: release.yml
+
+- name: Check every host
+  hosts: all:!wazuh_indexers
+  become: "{{ 'ens_agents_windows' not in group_names }}"
+  gather_facts: false
+  roles:
+    - role: osc_preflight

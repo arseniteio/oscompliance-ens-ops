@@ -1,0 +1,34 @@
+---
+- name: Find the tools the installer needs
+  ansible.builtin.shell:
+    cmd: |
+      for tool in {{ osc_tools | join(' ') }}; do
+        command -v "$tool" >/dev/null || echo "$tool"
+      done
+    executable: /bin/bash
+  register: osc_missing_tools
+  changed_when: false
+  check_mode: false
+  vars:
+    osc_tools: "{{ ['curl', 'sha256sum', 'tar', 'systemctl'] + (['docker', 'jq', 'python3'] if osc_host.platform == 'docker' else []) }}"
+
+- name: Check the tools
+  ansible.builtin.assert:
+    that:
+      - osc_missing_tools.stdout_lines | length == 0
+    fail_msg: "{{ inventory_hostname }} lacks {{ osc_missing_tools.stdout_lines | join(', ') }}: install them first"
+    quiet: true
+
+- name: Measure the free space for the package and the backups
+  ansible.builtin.command:
+    argv: [df, -Pk, /var]
+  register: osc_df
+  changed_when: false
+  check_mode: false
+
+- name: Check the free space
+  ansible.builtin.assert:
+    that:
+      - (osc_df.stdout_lines[-1].split()[3] | int) > osc_min_free_mb | int * 1024
+    fail_msg: "{{ inventory_hostname }} has less than {{ osc_min_free_mb }} MiB free in /var, which the package, its staged copy and the backups need"
+    quiet: true

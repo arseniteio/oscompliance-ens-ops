@@ -1,0 +1,37 @@
+---
+- name: Start the list of warnings
+  ansible.builtin.set_fact:
+    osc_warnings: []
+
+- name: Check a Linux host
+  ansible.builtin.include_tasks: linux.yml
+  when: osc_host.platform in ['linux', 'docker'] and osc_host.roles != ['wazuh_indexers']
+
+- name: Check the master
+  ansible.builtin.include_tasks: master.yml
+  when: "'wazuh_master' in osc_host.roles"
+
+- name: Check a dashboard
+  ansible.builtin.include_tasks: dashboard.yml
+  when: "'wazuh_dashboards' in osc_host.roles"
+
+- name: Check an audited Linux machine
+  ansible.builtin.include_tasks: agent_linux.yml
+  when: "'ens_agents_linux' in osc_host.roles"
+
+- name: Check an audited Windows machine
+  ansible.builtin.include_tasks: agent_windows.yml
+  when: "'ens_agents_windows' in osc_host.roles"
+
+- name: Check a Docker host
+  ansible.builtin.include_tasks: docker.yml
+  when: "'wazuh_docker' in osc_host.roles"
+
+- name: Check the engine secrets
+  ansible.builtin.include_tasks: secrets.yml
+  when: osc_host.roles | intersect(['wazuh_master', 'wazuh_docker']) | length > 0
+
+- name: Report the warnings
+  ansible.builtin.debug:
+    msg: "{{ osc_warnings }}"
+  when: osc_warnings | length > 0

@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  author: Quer System Informática
+  description: Read-only checks that a host is ready for the install, upgrade or uninstall of the release.
+  license: AGPL-3.0-only
+  min_ansible_version: "2.17"
+  platforms:
+    - name: EL
+      versions: [all]
+    - name: Ubuntu
+      versions: [all]
+    - name: Windows
+      versions: [all]
+dependencies:
+  - role: osc_common

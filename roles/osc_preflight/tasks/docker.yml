@@ -1,0 +1,40 @@
+---
+- name: Read the Docker Compose version
+  ansible.builtin.command:
+    argv: [docker, compose, version, --short]
+  register: osc_compose_version
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check Docker Compose v2
+  ansible.builtin.assert:
+    that:
+      - osc_compose_version.rc == 0
+      - osc_compose_version.stdout is version('2.0.0', '>=')
+    fail_msg: "{{ inventory_hostname }} needs Docker Compose v2 (docker compose)"
+    quiet: true
+
+- name: Check the published Wazuh API and indexer ports
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ item }}/"
+    validate_certs: false
+    status_code: [200, 401]
+    timeout: 10
+  loop: [55000, 9200]
+  check_mode: false
+
+- name: Read the existing compose override
+  ansible.builtin.slurp:
+    src: "{{ osc_docker_dir }}/docker-compose.override.yml"
+  register: osc_override
+  when: osc_host.override_sha | length > 0
+
+- name: Check that the override belongs to OSCompliance
+  ansible.builtin.assert:
+    that:
+      - osc_override is skipped or (osc_override.content | b64decode) is search('oscompliance.engine')
+    fail_msg: >-
+      {{ osc_docker_dir }}/docker-compose.override.yml exists and is not the OSCompliance one. Merge the services of
+      wazuh/docker-compose.override.yml from the release into it by hand, then run again.
+    quiet: true
