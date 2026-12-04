@@ -1,0 +1,70 @@
+---
+- name: Stage the release package
+  ansible.builtin.include_role:
+    name: osc_stage
+
+- name: Resolve the engine indexer settings
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: engine_settings.yml
+
+- name: Rotate the engine passwords
+  when: not ansible_check_mode
+  block:
+    - name: Read the host clock
+      ansible.builtin.include_role:
+        name: osc_common
+        tasks_from: host_clock.yml
+
+    - name: Record when the rotation starts
+      ansible.builtin.set_fact:
+        osc_engine_since: "{{ osc_host_clock.stdout | int }}"
+
+    - name: Run engine-users.sh create with the new passwords
+      ansible.builtin.include_role:
+        name: osc_common
+        tasks_from: run_installer.yml
+      vars:
+        osc_run_label: engine-users.sh create
+        osc_run_chdir: "{{ osc_package.dir }}"
+        osc_run_argv: [wazuh/engine-users.sh, create]
+        osc_run_env:
+          INDEXER_URL: "{{ osc_engine_indexer.url }}"
+          INDEXER_RESOLVE: "{{ osc_engine_indexer.resolve }}"
+          INDEXER_CA: "{{ osc_engine_indexer.ca }}"
+          CERTS: "{{ osc_engine_indexer.certs }}"
+          ENV_FILE: "{{ osc_conf_dir }}/engine.env"
+          KEEP_PASSWORDS: "0"
+          API_ADMIN: "{{ osc_wazuh_api_admin_user }}"
+          API_ADMIN_PASSWORD: "{{ osc_wazuh_api_admin_password }}"
+          INDEXER_ADMIN_PASSWORD: "{{ osc_indexer_admin_password }}"
+          OSC_INDEXER_PASSWORD: "{{ osc_engine_indexer_password }}"
+          OSC_WAZUH_API_PASSWORD: "{{ osc_engine_api_password }}"
+
+    - name: Restart the engine service
+      ansible.builtin.systemd_service:
+        name: oscompliance-engine
+        state: restarted
+      when: osc_host.platform == 'linux'
+
+    # env_file is read when the container is created, so a restart keeps the
+    # old passwords.
+    - name: Recreate the engine container
+      ansible.builtin.command:
+        argv: [docker, compose, -p, "{{ osc_docker_project }}", up, -d, --force-recreate, oscompliance.engine]
+        chdir: "{{ osc_docker_dir }}"
+      changed_when: true
+      when: osc_host.platform == 'docker'
+
+    - name: Wait for an engine pass on the new passwords
+      ansible.builtin.include_role:
+        name: osc_common
+        tasks_from: engine_pass.yml
+
+    - name: Check the engine pass
+      ansible.builtin.assert:
+        that:
+          - osc_engine_pass | length > 0
+          - osc_engine_pass.error is not defined
+        fail_msg: "The engine logged no clean pass after the rotation: {{ osc_engine_pass.error | default('no pass line') }}"
+        quiet: true

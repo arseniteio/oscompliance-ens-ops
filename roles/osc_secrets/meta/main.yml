@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: Quer System Informática
+  description: Rotates the passwords of the engine users and restarts the engine on them.
+  license: AGPL-3.0-only
+  min_ansible_version: "2.17"
+  platforms:
+    - name: EL
+      versions: [all]
+    - name: Ubuntu
+      versions: [all]
+dependencies:
+  - role: osc_common
