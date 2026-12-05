@@ -1,0 +1,79 @@
+---
+# Installs osc_version, or upgrades to it. Hosts already on it are left as
+# they are. Order: master, workers one at a time, dashboards one at a time,
+# then the audited machines, a canary first and then in batches.
+- name: Discover
+  ansible.builtin.import_playbook: discover.yml
+
+- name: Release
+  ansible.builtin.import_playbook: release.yml
+
+- name: Check every host before any change
+  hosts: all:!wazuh_indexers
+  become: "{{ 'ens_agents_windows' not in group_names }}"
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - role: osc_preflight
+
+- name: Back up every host
+  hosts: all:!wazuh_indexers
+  become: "{{ 'ens_agents_windows' not in group_names }}"
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - role: osc_backup
+
+- name: Install on the master
+  hosts: wazuh_master
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - role: osc_master
+
+- name: Install on the Docker host
+  hosts: wazuh_docker
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - role: osc_docker
+
+- name: Install on the workers
+  hosts: wazuh_workers
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: osc_worker
+
+- name: Install on the dashboards
+  hosts: wazuh_dashboards
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: osc_dashboard
+
+- name: Install on the audited Linux machines
+  hosts: ens_agents_linux
+  become: true
+  gather_facts: false
+  serial: [1, "{{ osc_agent_batch }}"]
+  max_fail_percentage: 0
+  roles:
+    - role: osc_agent_linux
+
+- name: Install on the audited Windows machines
+  hosts: ens_agents_windows
+  gather_facts: false
+  serial: [1, "{{ osc_agent_batch }}"]
+  max_fail_percentage: 0
+  roles:
+    - role: osc_agent_windows
+
+- name: Verify
+  ansible.builtin.import_playbook: verify.yml

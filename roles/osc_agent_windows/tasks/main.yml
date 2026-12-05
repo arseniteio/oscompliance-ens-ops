@@ -1,0 +1,65 @@
+---
+- name: Refuse an unwanted downgrade
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: guard_downgrade.yml
+
+- name: Stage the Windows package
+  ansible.builtin.include_tasks: stage.yml
+
+- name: Decide whether the machine needs the release
+  ansible.builtin.set_fact:
+    osc_needs_install: >-
+      {{ osc_force_reinstall | bool or osc_host.agent_sha != (osc_windows_unpack.output | default([''])) | first }}
+
+- name: Report a machine already on the release
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} already runs the agent of {{ osc_version }}: nothing to install"
+  when: not osc_needs_install
+
+- name: Install the agent of the release
+  when: osc_needs_install and not ansible_check_mode
+  block:
+    - name: Read the facts file before the install
+      ansible.windows.win_powershell:
+        parameters:
+          Facts: '{{ osc_windows_data_dir }}\facts.ndjson'
+        script: |
+          param([string]$Facts)
+          $Ansible.Changed = $false
+          $file = Get-Item -LiteralPath $Facts -ErrorAction SilentlyContinue
+          if ($file) { $file.LastWriteTimeUtc.Ticks } else { 0 }
+      register: osc_facts_before
+
+    - name: Run install.ps1
+      ansible.windows.win_command:
+        argv: "{{ osc_ps1 + (['-Group', osc_agent_group] if osc_agent_group | length > 0 else []) + ['-Source', osc_windows_package_dir] }}"
+      vars:
+        osc_ps1: [powershell.exe, -NoProfile, -NonInteractive, -ExecutionPolicy, Bypass, -File, '{{ osc_windows_package_dir }}\install.ps1']
+      register: osc_install_ps1
+      changed_when: true
+
+    - name: Show the output of install.ps1
+      ansible.builtin.debug:
+        var: osc_install_ps1.stdout_lines
+
+    - name: Wait for the first pass to write facts
+      ansible.windows.win_powershell:
+        parameters:
+          Facts: '{{ osc_windows_data_dir }}\facts.ndjson'
+          Before: "{{ osc_facts_before.output[0] }}"
+        script: |
+          param([string]$Facts, [long]$Before)
+          $Ansible.Changed = $false
+          $file = Get-Item -LiteralPath $Facts -ErrorAction SilentlyContinue
+          [bool]($file -and $file.Length -gt 0 -and $file.LastWriteTimeUtc.Ticks -gt $Before)
+      register: osc_windows_facts
+      until: osc_windows_facts.output | first | bool
+      retries: 20
+      delay: 15
+
+- name: Record the release on the machine
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: marker_windows.yml
+  when: not ansible_check_mode and osc_host.release != osc_version

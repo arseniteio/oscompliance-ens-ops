@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: Quer System Informática
+  description: Installs or upgrades the OSCompliance agent on an audited Windows machine with install.ps1.
+  license: AGPL-3.0-only
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Windows
+      versions: [all]
+dependencies:
+  - role: osc_common

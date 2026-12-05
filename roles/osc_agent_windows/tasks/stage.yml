@@ -1,0 +1,29 @@
+---
+- name: Protect the folder of this repository
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: windows_ops_dir.yml
+
+- name: Create the package folder
+  ansible.windows.win_file:
+    path: '{{ osc_windows_ops_dir }}\packages\{{ osc_version }}'
+    state: directory
+
+- name: Copy the Windows package
+  ansible.windows.win_copy:
+    src: "{{ osc_artifacts.dir }}/oscompliance-ens-wazuh/{{ osc_windows_package }}.zip"
+    dest: '{{ osc_windows_ops_dir }}\packages\{{ osc_version }}\{{ osc_windows_package }}.zip'
+
+- name: Unpack the Windows package
+  ansible.windows.win_powershell:
+    parameters:
+      Zip: '{{ osc_windows_ops_dir }}\packages\{{ osc_version }}\{{ osc_windows_package }}.zip'
+      Destination: '{{ osc_windows_ops_dir }}\packages\{{ osc_version }}'
+      Binary: '{{ osc_windows_package_dir }}\oscompliance-agent.exe'
+    script: |
+      param([string]$Zip, [string]$Destination, [string]$Binary)
+      if (Test-Path -LiteralPath $Binary) { $Ansible.Changed = $false }
+      else { Expand-Archive -LiteralPath $Zip -DestinationPath $Destination -Force }
+      (Get-FileHash -Algorithm SHA256 -LiteralPath $Binary).Hash.ToLower()
+  register: osc_windows_unpack
+  when: not ansible_check_mode

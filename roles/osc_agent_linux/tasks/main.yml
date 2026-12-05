@@ -1,0 +1,53 @@
+---
+- name: Refuse an unwanted downgrade
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: guard_downgrade.yml
+
+- name: Stage the release package
+  ansible.builtin.include_role:
+    name: osc_stage
+
+- name: Decide whether the machine needs the release
+  ansible.builtin.set_fact:
+    osc_needs_install: "{{ osc_force_reinstall | bool or osc_host.agent_sha != osc_package.agent_sha }}"
+
+- name: Report a machine already on the release
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} already runs the agent of {{ osc_version }}: nothing to install"
+  when: not osc_needs_install
+
+- name: Install the agent of the release
+  when: osc_needs_install and not ansible_check_mode
+  block:
+    - name: Read the facts file before the install
+      ansible.builtin.stat:
+        path: "{{ osc_log_dir }}/facts.ndjson"
+      register: osc_facts_before
+
+    - name: Run install.sh agent
+      ansible.builtin.include_role:
+        name: osc_common
+        tasks_from: run_installer.yml
+      vars:
+        osc_run_label: install.sh agent
+        osc_run_chdir: "{{ osc_package.dir }}"
+        osc_run_argv: "{{ ['install.sh', 'agent'] + (['--group', osc_agent_group] if osc_agent_group | length > 0 else []) }}"
+        osc_run_env:
+          OSC_RELEASE: "{{ osc_version }}"
+          OSSEC: "{{ osc_ossec_dir }}"
+          OSC_WAIT_SECONDS: "{{ osc_agent_wait_seconds }}"
+
+    - name: Check that the first pass wrote facts
+      ansible.builtin.stat:
+        path: "{{ osc_log_dir }}/facts.ndjson"
+      register: osc_facts_file
+      failed_when: >-
+        not osc_facts_file.stat.exists or osc_facts_file.stat.size == 0
+        or osc_facts_file.stat.mtime <= osc_facts_before.stat.mtime | default(0)
+
+- name: Record the release on the machine
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: marker.yml
+  when: not ansible_check_mode and osc_host.release != osc_version
