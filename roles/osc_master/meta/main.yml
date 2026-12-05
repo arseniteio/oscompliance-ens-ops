@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  author: Quer System Informática
+  description: Installs or upgrades the rules, the manager audit and the engine on the master manager with install.sh.
+  license: AGPL-3.0-only
+  min_ansible_version: "2.17"
+  platforms:
+    - name: EL
+      versions: [all]
+    - name: Ubuntu
+      versions: [all]
+    - name: Debian
+      versions: [all]
+dependencies:
+  - role: osc_common
