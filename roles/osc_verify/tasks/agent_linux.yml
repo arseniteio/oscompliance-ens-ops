@@ -1,0 +1,39 @@
+---
+- name: Read the host clock
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: host_clock.yml
+
+- name: Read the agent files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/cron.d/oscompliance
+    - "{{ osc_log_dir }}/facts.ndjson"
+  register: osc_agent_files
+  check_mode: false
+
+- name: Find the facts file in the group configuration
+  ansible.builtin.command:
+    argv: [grep, -c, facts.ndjson, "{{ osc_ossec_dir }}/etc/shared/agent.conf"]
+  register: osc_group_conf
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: "'ens_agents_linux' in osc_host.roles"
+
+- name: Record the agent checks
+  ansible.builtin.set_fact:
+    osc_checks: >-
+      {{ osc_checks + [
+        {'check': 'agent binary', 'ok': osc_host.agent_sha != '', 'detail': osc_host.agent_sha or 'missing'},
+        {'check': 'agent schedule', 'ok': osc_agent_files.results[0].stat.exists, 'detail': '/etc/cron.d/oscompliance'},
+        {'check': 'recent facts', 'ok': osc_facts.exists | default(false) and (osc_now - osc_facts.mtime | default(0)) < 7200,
+         'detail': 'last write ' ~ ((osc_now - osc_facts.mtime | default(0)) | int) ~ ' s ago' if osc_facts.exists else 'no facts file'}
+      ] + ([
+        {'check': 'group configuration', 'ok': osc_group_conf.stdout | default('0') | int > 0,
+         'detail': 'shared agent.conf mentions facts.ndjson' if osc_group_conf.stdout | default('0') | int > 0 else 'not in the group yet'}
+      ] if 'ens_agents_linux' in osc_host.roles else []) }}
+  vars:
+    osc_facts: "{{ osc_agent_files.results[1].stat }}"
+    osc_now: "{{ osc_host_clock.stdout | int }}"

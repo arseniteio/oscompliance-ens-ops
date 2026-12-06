@@ -1,0 +1,30 @@
+---
+- name: Build the report
+  ansible.builtin.set_fact:
+    osc_report: "{{ lookup('ansible.builtin.template', 'report.json.j2') | from_json }}"
+
+- name: Create the reports folder
+  ansible.builtin.file:
+    path: "{{ osc_reports_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Save the report
+  ansible.builtin.copy:
+    dest: "{{ osc_reports_dir }}/verify-{{ osc_report.created | regex_replace('[-:]', '') }}.json"
+    content: "{{ osc_report | to_nice_json }}\n"
+    mode: "0644"
+
+- name: Show the failed checks
+  ansible.builtin.debug:
+    msg: "{{ dict(osc_failed | map(attribute='key') | zip(osc_failed | map(attribute='value.checks') | map('rejectattr', 'ok') | map('list'))) }}"
+  when: osc_failed | length > 0
+  vars:
+    osc_failed: "{{ osc_report.hosts | dict2items | rejectattr('value.ok') | list }}"
+
+- name: Judge the report
+  ansible.builtin.assert:
+    that:
+      - osc_report.hosts | dict2items | rejectattr('value.ok') | list | length == 0
+    fail_msg: "Some checks failed; the report is in {{ osc_reports_dir }}. Find each failed check in docs/en/runbooks/troubleshooting.md."
+    success_msg: "Every check passed on {{ osc_report.hosts | length }} hosts."

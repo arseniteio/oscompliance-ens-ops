@@ -1,0 +1,21 @@
+---
+# Read-only: checks that every host runs osc_version and that the engine
+# judges, and writes a JSON report to reports/. It fails when a check fails.
+- name: Discover
+  ansible.builtin.import_playbook: discover.yml
+
+- name: Check every host
+  hosts: all:!wazuh_indexers
+  become: "{{ 'ens_agents_windows' not in group_names }}"
+  gather_facts: false
+  roles:
+    - role: osc_verify
+
+- name: Write the report
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Build, save and judge the report
+      ansible.builtin.include_role:
+        name: osc_verify
+        tasks_from: report.yml

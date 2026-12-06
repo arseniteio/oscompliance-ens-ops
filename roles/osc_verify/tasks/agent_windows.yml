@@ -1,0 +1,31 @@
+---
+- name: Read the scheduled tasks and the facts file
+  ansible.windows.win_powershell:
+    parameters:
+      Facts: '{{ osc_windows_data_dir }}\facts.ndjson'
+    script: |
+      param([string]$Facts)
+      $Ansible.Changed = $false
+      $tasks = @(Get-ScheduledTask -TaskPath '\OSCompliance\' -ErrorAction SilentlyContinue | ForEach-Object {
+        $info = $_ | Get-ScheduledTaskInfo
+        [ordered]@{ name = $_.TaskName; state = [string]$_.State; result = $info.LastTaskResult }
+      })
+      $file = Get-Item -LiteralPath $Facts -ErrorAction SilentlyContinue
+      [ordered]@{
+        tasks = $tasks
+        facts_age = if ($file) { [int]((Get-Date).ToUniversalTime() - $file.LastWriteTimeUtc).TotalSeconds } else { -1 }
+      }
+  register: osc_windows_state
+  check_mode: false
+
+- name: Record the agent checks
+  ansible.builtin.set_fact:
+    osc_checks: >-
+      {{ osc_checks + [
+        {'check': 'agent binary', 'ok': osc_host.agent_sha != '', 'detail': osc_host.agent_sha or 'missing'},
+        {'check': 'agent schedule', 'ok': osc_state.tasks | map(attribute='name') | list | sort == ['agent-pass', 'audit-guard'],
+         'detail': osc_state.tasks | to_json},
+        {'check': 'recent facts', 'ok': 0 <= osc_state.facts_age < 7200, 'detail': 'last write ' ~ osc_state.facts_age ~ ' s ago'}
+      ] }}
+  vars:
+    osc_state: "{{ osc_windows_state.output[0] }}"

@@ -1,0 +1,7 @@
+---
+- name: Record the worker checks
+  ansible.builtin.set_fact:
+    osc_checks: >-
+      {{ osc_checks + [{'check': 'rules as on the master',
+        'ok': osc_host.rules_sha != '' and osc_host.rules_sha == hostvars[groups['wazuh_master'][0]].osc_host.rules_sha,
+        'detail': osc_host.rules_sha or 'no rules file'}] }}

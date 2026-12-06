@@ -1,0 +1,87 @@
+---
+- name: Read the engine state
+  ansible.builtin.command:
+    argv: "{{ osc_state_argv[osc_host.platform] }}"
+  register: osc_engine_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  vars:
+    osc_state_argv:
+      linux: [systemctl, is-active, oscompliance-engine]
+      docker: [docker, inspect, --format, "{{ '{{.State.Status}}' }}", "{{ osc_docker_project }}-oscompliance.engine-1"]
+
+- name: Read the host clock
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: host_clock.yml
+
+- name: Find the last engine pass in the last 30 minutes
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: engine_pass.yml
+  vars:
+    osc_engine_since: "{{ osc_host_clock.stdout | int - 1800 }}"
+    osc_engine_wait_seconds: 15
+
+- name: Count the verdicts
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: indexer_query.yml
+  vars:
+    osc_query_path: oscompliance-verdicts/_count
+
+- name: Keep the verdict count
+  ansible.builtin.set_fact:
+    osc_verdict_count: "{{ osc_query_result }}"
+
+- name: Count the facts of each agent in the last two hours
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: indexer_query.yml
+  vars:
+    osc_query_path: wazuh-alerts-*/_search
+    osc_query_body:
+      size: 0
+      query:
+        bool:
+          filter:
+            - term: { rule.id: "119001" }
+            - range: { timestamp: { gte: now-2h } }
+      aggs:
+        agents: { terms: { field: agent.name, size: 10000 } }
+
+- name: Keep the agents that sent facts
+  ansible.builtin.set_fact:
+    osc_agents_with_facts: "{{ osc_query_result.aggregations.agents.buckets | default([]) | map(attribute='key') | list }}"
+
+- name: List the members of the agent group
+  ansible.builtin.command:
+    argv: "{{ osc_group_argv[osc_host.platform] }}"
+  register: osc_group_members
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  vars:
+    osc_group_cmd: ["{{ osc_ossec_dir }}/bin/agent_groups", -l, -g, "{{ osc_agent_group }}"]
+    osc_group_argv:
+      linux: "{{ osc_group_cmd }}"
+      docker: "{{ ['docker', 'exec', osc_docker_project ~ '-wazuh.manager-1'] + osc_group_cmd }}"
+
+- name: Publish the fleet view for the agents
+  ansible.builtin.set_fact:
+    osc_fleet:
+      agents_with_facts: "{{ osc_agents_with_facts }}"
+      group_members: "{{ osc_group_members.stdout_lines | map('regex_search', 'Name:\\s*(\\S+?)\\.?\\s*$', '\\1') | select | map('first') | list }}"
+
+- name: Record the engine checks
+  ansible.builtin.set_fact:
+    osc_checks: >-
+      {{ osc_checks + [
+        {'check': 'engine running', 'ok': osc_engine_state.stdout in ['active', 'running'], 'detail': osc_engine_state.stdout},
+        {'check': 'engine pass', 'ok': osc_engine_pass | length > 0 and osc_engine_pass.error is not defined
+            and (osc_engine_pass.verdicts | default(0) | int) > 0,
+         'detail': osc_engine_pass | to_json if osc_engine_pass | length > 0 else 'no pass in the last 30 minutes'},
+        {'check': 'verdicts indexed', 'ok': (osc_verdict_count.count | default(0) | int) > 0,
+         'detail': osc_verdict_count.count | default(osc_verdict_count.error | default('no answer')) | string}
+      ] }}

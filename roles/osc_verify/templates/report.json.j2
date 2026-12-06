@@ -1,0 +1,20 @@
+{#- One entry per host with its checks, plus the fleet checks the engine
+    host can answer for each audited machine: group membership and facts
+    indexed in the last two hours. -#}
+{%- set engine_hosts = (groups['wazuh_master'] | default([])) + (groups['wazuh_docker'] | default([])) -%}
+{%- set fleet = hostvars[engine_hosts[0]].osc_fleet | default({}) if engine_hosts else {} -%}
+{%- set agent_groups = (groups['ens_agents_linux'] | default([])) + (groups['ens_agents_windows'] | default([])) -%}
+{%- set report = {'release': osc_version, 'created': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'), 'hosts': {}} -%}
+{%- for host in groups['all'] if hostvars[host].osc_checks is defined -%}
+{%-   set checks = hostvars[host].osc_checks | list -%}
+{%-   set name = hostvars[host].osc_host.agent_name | default('') -%}
+{%-   if host in agent_groups and fleet -%}
+{%-     set checks = checks + [
+          {'check': 'in group ' ~ osc_agent_group, 'ok': name in fleet.group_members,
+           'detail': name ~ (' is listed' if name in fleet.group_members else ' is not listed yet: the engine adds it within 15 minutes')},
+          {'check': 'facts indexed', 'ok': name in fleet.agents_with_facts,
+           'detail': 'rule 119001 alerts in the last 2 h' if name in fleet.agents_with_facts else 'no rule 119001 alert in the last 2 h'}] -%}
+{%-   endif -%}
+{%-   set _ = report.hosts.update({host: {'roles': hostvars[host].osc_host.roles, 'ok': checks | rejectattr('ok') | list | length == 0, 'checks': checks}}) -%}
+{%- endfor -%}
+{{ report | to_nice_json }}

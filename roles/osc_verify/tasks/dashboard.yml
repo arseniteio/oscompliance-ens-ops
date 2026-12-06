@@ -1,0 +1,32 @@
+---
+- name: Read the dashboard service
+  ansible.builtin.command:
+    argv: [systemctl, is-active, wazuh-dashboard]
+  register: osc_dashboard_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Find the dashboard URL
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: dashboard_url.yml
+
+- name: Ask the dashboard for its status
+  ansible.builtin.uri:
+    url: "{{ osc_dashboard_url }}/api/status"
+    validate_certs: false
+    status_code: [200, 401]
+  register: osc_dashboard_status
+  failed_when: false
+  check_mode: false
+
+- name: Record the dashboard checks
+  ansible.builtin.set_fact:
+    osc_checks: >-
+      {{ osc_checks + [
+        {'check': 'dashboard running', 'ok': osc_dashboard_state.stdout == 'active', 'detail': osc_dashboard_state.stdout},
+        {'check': 'dashboard answers', 'ok': osc_dashboard_status.status | default(-1) in [200, 401],
+         'detail': 'HTTP ' ~ osc_dashboard_status.status | default(-1)},
+        {'check': 'plugin version', 'ok': osc_host.plugin_version == osc_version, 'detail': osc_host.plugin_version or 'not installed'}
+      ] }}

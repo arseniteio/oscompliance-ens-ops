@@ -1,0 +1,30 @@
+---
+- name: Start the report of the host
+  ansible.builtin.set_fact:
+    osc_checks: []
+
+- name: Verify the engine host
+  ansible.builtin.include_tasks: engine.yml
+  when: osc_host.roles | intersect(['wazuh_master', 'wazuh_docker']) | length > 0
+
+- name: Verify a worker
+  ansible.builtin.include_tasks: worker.yml
+  when: "'wazuh_workers' in osc_host.roles"
+
+- name: Verify a dashboard
+  ansible.builtin.include_tasks: dashboard.yml
+  when: "'wazuh_dashboards' in osc_host.roles"
+
+- name: Verify an audited Linux machine
+  ansible.builtin.include_tasks: agent_linux.yml
+  when: "'ens_agents_linux' in osc_host.roles or 'wazuh_master' in osc_host.roles"
+
+- name: Verify an audited Windows machine
+  ansible.builtin.include_tasks: agent_windows.yml
+  when: "'ens_agents_windows' in osc_host.roles"
+
+- name: Check the release marker
+  ansible.builtin.set_fact:
+    osc_checks: "{{ osc_checks + [{'check': 'release', 'ok': osc_host.release == osc_version,
+      'detail': 'marker says ' ~ (osc_host.release or 'nothing') ~ ', target ' ~ osc_version}] }}"
+  when: osc_host.roles != ['wazuh_indexers']
