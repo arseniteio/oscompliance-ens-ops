@@ -1,0 +1,73 @@
+---
+- name: Refuse an unwanted downgrade
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: guard_downgrade.yml
+
+- name: Stage the release package and the plugin
+  ansible.builtin.include_role:
+    name: osc_stage
+
+- name: Read the host clock
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: host_clock.yml
+
+- name: Name the containers and decide what changes
+  ansible.builtin.set_fact:
+    osc_manager_container: "{{ osc_docker_project }}-wazuh.manager-1"
+    osc_engine_container: "{{ osc_docker_project }}-oscompliance.engine-1"
+    osc_rules_change: "{{ osc_force_reinstall | bool or osc_host.rules_sha != osc_package.rules_sha }}"
+    osc_engine_change: "{{ osc_force_reinstall | bool or osc_host.engine_sha != osc_package.engine_sha or not osc_host.engine_env }}"
+    osc_plugin_change: "{{ osc_force_reinstall | bool or osc_host.plugin_version != osc_version }}"
+    osc_engine_since: "{{ osc_host_clock.stdout | int }}"
+
+- name: Install on the Docker host
+  when: not ansible_check_mode
+  block:
+    - name: Install the rules
+      ansible.builtin.include_tasks: rules.yml
+      when: osc_rules_change
+
+    - name: Create the agent group
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ osc_manager_container }}"
+          - sh
+          - -c
+          - >-
+            test -d {{ osc_ossec_dir }}/etc/shared/{{ osc_agent_group }} ||
+            { {{ osc_ossec_dir }}/bin/agent_groups -a -g {{ osc_agent_group }} -q && echo created; }
+      register: osc_group_created
+      changed_when: "'created' in osc_group_created.stdout"
+
+    - name: Install the engine
+      ansible.builtin.include_tasks: engine.yml
+      when: osc_engine_change
+
+    - name: Build and start the dashboard with the plugin
+      ansible.builtin.include_tasks: dashboard.yml
+      when: osc_plugin_change
+
+    - name: Wait for an engine pass
+      ansible.builtin.include_role:
+        name: osc_common
+        tasks_from: engine_pass.yml
+      when: osc_engine_change
+
+    - name: Check the engine pass
+      ansible.builtin.assert:
+        that:
+          - osc_engine_pass | length > 0
+          - osc_engine_pass.error is not defined
+        fail_msg: "The engine logged no clean pass: {{ osc_engine_pass.error | default('no pass line') }}. Read docker logs {{ osc_engine_container }}."
+        quiet: true
+      when: osc_engine_change
+
+- name: Record the release on the Docker host
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: marker.yml
+  when: not ansible_check_mode and osc_host.release != osc_version

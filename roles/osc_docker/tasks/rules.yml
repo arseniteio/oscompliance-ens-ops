@@ -1,0 +1,48 @@
+---
+- name: Find rules of other packages with the reserved IDs
+  ansible.builtin.command:
+    argv: [docker, exec, "{{ osc_manager_container }}", grep, -rlE, 'id="11900[0-9]"', "{{ osc_ossec_dir }}/etc/rules/"]
+  register: osc_rule_clash
+  changed_when: false
+  failed_when: osc_rule_clash.rc > 1
+
+- name: Check the rule IDs
+  ansible.builtin.assert:
+    that:
+      - osc_rule_clash.stdout_lines | reject('search', '/oscompliance_facts_rules.xml$') | list | length == 0
+    fail_msg: "Rule IDs 119000 to 119009 are already used in {{ osc_rule_clash.stdout_lines | join(', ') }}"
+    quiet: true
+
+- name: Copy the rules into the manager
+  ansible.builtin.command:
+    argv: [docker, cp, "{{ osc_package.dir }}/wazuh/oscompliance_facts_rules.xml", "{{ osc_manager_container }}:{{ osc_ossec_dir }}/etc/rules/"]
+  changed_when: true
+
+- name: Set the owner and mode of the rules and check them
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ osc_manager_container }}"
+      - sh
+      - -c
+      - >-
+        chown wazuh:wazuh {{ osc_ossec_dir }}/etc/rules/oscompliance_facts_rules.xml &&
+        chmod 660 {{ osc_ossec_dir }}/etc/rules/oscompliance_facts_rules.xml &&
+        {{ osc_ossec_dir }}/bin/wazuh-analysisd -t
+  changed_when: true
+
+- name: Restart the manager
+  ansible.builtin.command:
+    argv: [docker, exec, "{{ osc_manager_container }}", "{{ osc_ossec_dir }}/bin/wazuh-control", restart]
+  changed_when: true
+
+- name: Wait for the Wazuh API
+  ansible.builtin.uri:
+    url: https://127.0.0.1:55000/
+    validate_certs: false
+    status_code: [200, 401]
+  register: osc_api_up
+  until: osc_api_up.status in [200, 401]
+  retries: 40
+  delay: 5

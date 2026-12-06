@@ -1,0 +1,45 @@
+---
+- name: Find the current dashboard image
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "power-ens/wazuh-dashboard:local"]
+  register: osc_current_image
+  changed_when: false
+  failed_when: false
+
+- name: Keep the current image as previous for a rollback
+  ansible.builtin.command:
+    argv: [docker, tag, "power-ens/wazuh-dashboard:local", "power-ens/wazuh-dashboard:previous"]
+  changed_when: true
+  when: osc_current_image.rc == 0
+
+- name: Build the dashboard image with the plugin
+  ansible.builtin.command:
+    argv:
+      - docker
+      - build
+      - -f
+      - dashboard.Dockerfile
+      - --build-arg
+      - WAZUH_VERSION={{ osc_host.wazuh_version }}
+      - --build-arg
+      - PLUGIN_ZIP=power-ens-wazuh-{{ osc_version }}-osd-{{ osc_host.osd_version }}.zip
+      - -t
+      - "power-ens/wazuh-dashboard:local"
+      - .
+    chdir: "{{ osc_package.dir }}"
+  changed_when: true
+
+- name: Recreate the dashboard
+  ansible.builtin.command:
+    argv: [docker, compose, -p, "{{ osc_docker_project }}", up, -d, wazuh.dashboard]
+    chdir: "{{ osc_docker_dir }}"
+  changed_when: true
+
+- name: Wait until the dashboard holds the plugin of the release
+  ansible.builtin.command:
+    argv: [docker, exec, "{{ osc_docker_project }}-wazuh.dashboard-1", cat, "{{ osc_dashboard_dir }}/plugins/powerEns/opensearch_dashboards.json"]
+  register: osc_plugin_manifest
+  until: osc_plugin_manifest.rc == 0 and (osc_plugin_manifest.stdout | from_json).version == osc_version
+  retries: 24
+  delay: 5
+  changed_when: false

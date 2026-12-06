@@ -1,0 +1,65 @@
+---
+- name: Resolve the engine indexer settings
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: engine_settings.yml
+
+- name: Create or update the engine users
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: run_installer.yml
+  vars:
+    osc_run_label: engine-users.sh create
+    osc_run_chdir: "{{ osc_package.dir }}"
+    osc_run_argv: [wazuh/engine-users.sh, create]
+    osc_run_env:
+      INDEXER_URL: "{{ osc_engine_indexer.url }}"
+      INDEXER_RESOLVE: "{{ osc_engine_indexer.resolve }}"
+      CERTS: "{{ osc_engine_indexer.certs }}"
+      INDEXER_CA: "{{ osc_engine_indexer.ca }}"
+      ENV_FILE: "{{ osc_conf_dir }}/engine.env"
+      KEEP_PASSWORDS: "{{ '1' if osc_host.engine_env else '0' }}"
+      API_ADMIN: "{{ osc_wazuh_api_admin_user }}"
+      API_ADMIN_PASSWORD: "{{ osc_wazuh_api_admin_password }}"
+      OSC_INDEXER_PASSWORD: "{{ osc_engine_indexer_password if not osc_host.engine_env else '' }}"
+      OSC_WAZUH_API_PASSWORD: "{{ osc_engine_api_password if not osc_host.engine_env else '' }}"
+
+- name: Install the engine binary
+  ansible.builtin.copy:
+    src: "{{ osc_package.dir }}/bin/oscompliance-engine"
+    dest: "{{ osc_bin_dir }}/oscompliance-engine"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Read the override of the release
+  ansible.builtin.stat:
+    path: "{{ osc_package.dir }}/wazuh/docker-compose.override.yml"
+    checksum_algorithm: sha256
+  register: osc_release_override
+
+- name: Install the compose override
+  ansible.builtin.copy:
+    src: "{{ osc_package.dir }}/wazuh/docker-compose.override.yml"
+    dest: "{{ osc_docker_dir }}/docker-compose.override.yml"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: osc_host.override_sha == ''
+
+- name: Warn about an override merged by hand
+  ansible.builtin.debug:
+    msg: >-
+      {{ osc_docker_dir }}/docker-compose.override.yml differs from the one of the release and was left as it is.
+      Compare it with {{ osc_package.dir }}/wazuh/docker-compose.override.yml.
+  when: osc_host.override_sha not in ['', osc_release_override.stat.checksum]
+
+# The binary is a bind mount and env_file is read at creation, so the
+# container is recreated to run the new binary and credentials.
+- name: Start the engine on the new binary
+  ansible.builtin.command:
+    argv: [docker, compose, -p, "{{ osc_docker_project }}", up, -d, --force-recreate, oscompliance.engine]
+    chdir: "{{ osc_docker_dir }}"
+  changed_when: true
