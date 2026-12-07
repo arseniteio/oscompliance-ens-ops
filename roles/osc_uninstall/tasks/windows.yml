@@ -1,0 +1,22 @@
+---
+- name: Stage the Windows package
+  ansible.builtin.include_role:
+    name: osc_agent_windows
+    tasks_from: stage.yml
+
+- name: Run install.ps1 -Uninstall
+  ansible.windows.win_command:
+    argv: "{{ osc_argv + (['-Purge'] if osc_uninstall_purge | bool else []) }}"
+  vars:
+    osc_argv: [powershell.exe, -NoProfile, -NonInteractive, -ExecutionPolicy, Bypass, -File, '{{ osc_windows_package_dir }}\install.ps1', -Uninstall]
+  register: osc_uninstall_ps1
+  changed_when: true
+  when: not ansible_check_mode
+
+- name: Remove the staged packages and the release marker
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - '{{ osc_windows_ops_dir }}\packages'
+    - '{{ osc_windows_ops_dir }}\release.json'

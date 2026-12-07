@@ -1,0 +1,45 @@
+---
+- name: Collect the host data
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ osc_diag_name }}"
+      WazuhDir: "{{ osc_windows_wazuh_dir }}"
+      DataDir: "{{ osc_windows_data_dir }}"
+      Discovery: "{{ osc_host | to_json }}"
+    script: |
+      param([string]$Name, [string]$WazuhDir, [string]$DataDir, [string]$Discovery)
+      $Ansible.Changed = $false
+      $out = Join-Path ([IO.Path]::GetTempPath()) $Name
+      New-Item -ItemType Directory -Force -Path $out | Out-Null
+      function Save([string]$File, [scriptblock]$Block) {
+        try { & $Block 2>&1 | Out-File -Encoding utf8 (Join-Path $out "$File.txt") }
+        catch { $_ | Out-File -Encoding utf8 (Join-Path $out "$File.txt") }
+      }
+      Save tasks { Get-ScheduledTask -TaskPath '\OSCompliance\' | ForEach-Object { $_ | Get-ScheduledTaskInfo } | Format-List }
+      Save service { Get-Service WazuhSvc | Format-List }
+      Save ossec-log { Get-Content -Tail 300 (Join-Path $WazuhDir 'ossec.log') }
+      Save ossec-conf-block {
+        $conf = Get-Content -Raw (Join-Path $WazuhDir 'ossec.conf')
+        if ($conf -match '(?s)<!-- oscompliance begin.*?<!-- oscompliance end -->') { $Matches[0] }
+      }
+      Save shared-agent-conf { Get-Content (Join-Path $WazuhDir 'shared\agent.conf') }
+      Save agent-json { Get-Content (Join-Path $DataDir 'agent.json') }
+      Save facts-tail { Get-Content -Tail 50 (Join-Path $DataDir 'facts.ndjson') }
+      Save events { Get-EventLog -LogName Application -Source oscompliance-agent -Newest 100 | Format-List }
+      $Discovery | Out-File -Encoding utf8 (Join-Path $out 'discovery.json')
+      $zip = "$out.zip"
+      Compress-Archive -Path "$out\*" -DestinationPath $zip -Force
+      Remove-Item -Recurse -Force $out
+      $zip
+  register: osc_windows_diag
+
+- name: Fetch the archive to the controller
+  ansible.builtin.fetch:
+    src: "{{ osc_windows_diag.output[0] }}"
+    dest: "{{ osc_diagnostics_dir }}/"
+    flat: true
+
+- name: Remove the archive from the machine
+  ansible.windows.win_file:
+    path: "{{ osc_windows_diag.output[0] }}"
+    state: absent

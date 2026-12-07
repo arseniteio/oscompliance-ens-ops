@@ -1,0 +1,56 @@
+---
+# Removes OSCompliance ENS and Power ENS in the reverse order of deploy.yml.
+# It needs -e osc_confirm_uninstall=yes. The indices stay in the indexer.
+- name: Check the confirmation
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check that the uninstall is confirmed
+      ansible.builtin.assert:
+        that:
+          - osc_confirm_uninstall | default('') == 'yes'
+        fail_msg: "uninstall.yml removes the engine, the plugin and the agents. Run it with -e osc_confirm_uninstall=yes."
+        quiet: true
+
+- name: Discover
+  ansible.builtin.import_playbook: discover.yml
+
+- name: Release
+  ansible.builtin.import_playbook: release.yml
+
+- name: Back up every host
+  hosts: all:!wazuh_indexers
+  become: "{{ 'ens_agents_windows' not in group_names }}"
+  gather_facts: false
+  roles:
+    - role: osc_backup
+
+- name: Uninstall from the audited machines
+  hosts: ens_agents_linux:ens_agents_windows
+  become: "{{ 'ens_agents_windows' not in group_names }}"
+  gather_facts: false
+  roles:
+    - role: osc_uninstall
+
+- name: Uninstall from the dashboards that are not the master
+  hosts: wazuh_dashboards:!wazuh_master
+  become: true
+  gather_facts: false
+  serial: 1
+  roles:
+    - role: osc_uninstall
+
+- name: Uninstall from the workers
+  hosts: wazuh_workers
+  become: true
+  gather_facts: false
+  serial: 1
+  roles:
+    - role: osc_uninstall
+
+- name: Uninstall from the engine host
+  hosts: wazuh_master:wazuh_docker
+  become: true
+  gather_facts: false
+  roles:
+    - role: osc_uninstall

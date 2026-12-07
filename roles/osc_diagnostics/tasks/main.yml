@@ -1,0 +1,12 @@
+---
+- name: Name the diagnostics run
+  ansible.builtin.set_fact:
+    osc_diag_name: "{{ inventory_hostname }}-{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
+
+- name: Collect on a Windows machine
+  ansible.builtin.include_tasks: windows.yml
+  when: osc_host.platform == 'windows'
+
+- name: Collect on a Linux or Docker host
+  ansible.builtin.include_tasks: linux.yml
+  when: osc_host.platform in ['linux', 'docker']

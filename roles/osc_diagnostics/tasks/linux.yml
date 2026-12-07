@@ -1,0 +1,42 @@
+---
+- name: Create a private working folder
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: osc-diagnostics-
+  register: osc_diag_tmp
+
+- name: Collect the host data
+  block:
+    - name: Install the collector
+      ansible.builtin.template:
+        src: collect.sh.j2
+        dest: "{{ osc_diag_tmp.path }}/collect.sh"
+        mode: "0700"
+
+    - name: Run the collector
+      ansible.builtin.command:
+        argv: [bash, "{{ osc_diag_tmp.path }}/collect.sh", "{{ osc_diag_tmp.path }}/{{ osc_diag_name }}"]
+      changed_when: false
+
+    - name: Save what discovery found
+      ansible.builtin.copy:
+        dest: "{{ osc_diag_tmp.path }}/{{ osc_diag_name }}/discovery.json"
+        content: "{{ osc_host | to_nice_json }}\n"
+        mode: "0600"
+
+    - name: Archive the data
+      ansible.builtin.command:
+        argv: [tar, -czf, "{{ osc_diag_tmp.path }}/{{ osc_diag_name }}.tgz", -C, "{{ osc_diag_tmp.path }}", "{{ osc_diag_name }}"]
+      changed_when: false
+
+    - name: Fetch the archive to the controller
+      ansible.builtin.fetch:
+        src: "{{ osc_diag_tmp.path }}/{{ osc_diag_name }}.tgz"
+        dest: "{{ osc_diagnostics_dir }}/"
+        flat: true
+
+  always:
+    - name: Remove the working folder
+      ansible.builtin.file:
+        path: "{{ osc_diag_tmp.path }}"
+        state: absent

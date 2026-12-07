@@ -1,0 +1,20 @@
+---
+# Read-only: collects logs, states and versions of every host into
+# diagnostics/ on the controller, for a support request. It never copies
+# passwords, keys or certificates, but the archives hold host names, users
+# and log lines: review them before sending them out.
+- name: Discover without failing on a broken host
+  ansible.builtin.import_playbook: discover.yml
+  vars:
+    osc_discover_strict: false
+    osc_version_required: false
+
+- name: Collect from every host
+  hosts: all:!wazuh_indexers
+  become: "{{ 'ens_agents_windows' not in group_names }}"
+  gather_facts: false
+  ignore_unreachable: true
+  vars:
+    osc_version_required: false
+  roles:
+    - role: osc_diagnostics

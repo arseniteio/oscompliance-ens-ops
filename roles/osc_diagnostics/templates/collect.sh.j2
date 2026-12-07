@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Collects what support needs from one host. It never copies engine.env,
+# client.keys, certificates or keys.
+set -uo pipefail
+out="$1"
+mkdir -p "$out"
+cd "$out" || exit 1
+
+run() {
+  local name="$1"
+  shift
+  { echo "\$ $*"; "$@"; echo "exit $?"; } > "$name.txt" 2>&1
+}
+
+run df df -h
+run date date -u
+{% if osc_host.platform == 'docker' %}
+mgr={{ (osc_docker_project ~ '-wazuh.manager-1') | quote }}
+run docker-ps docker ps -a --format '{{ '{{.Names}}\t{{.Image}}\t{{.Status}}' }}'
+run engine-log docker logs --tail 500 {{ (osc_docker_project ~ '-oscompliance.engine-1') | quote }}
+run dashboard-log docker logs --tail 300 {{ (osc_docker_project ~ '-wazuh.dashboard-1') | quote }}
+run ossec-log docker exec "$mgr" tail -n 300 {{ osc_ossec_dir }}/logs/ossec.log
+run group-conf docker exec "$mgr" cat {{ osc_ossec_dir }}/etc/shared/{{ osc_agent_group }}/agent.conf
+run group-members docker exec "$mgr" {{ osc_ossec_dir }}/bin/agent_groups -l -g {{ osc_agent_group | quote }}
+run override cat {{ (osc_docker_dir ~ '/docker-compose.override.yml') | quote }}
+{% else %}
+run services systemctl status --no-pager oscompliance-engine wazuh-manager wazuh-dashboard wazuh-agent auditd cron crond
+run ossec-log tail -n 300 {{ osc_ossec_dir }}/logs/ossec.log
+run ossec-conf-block sed -n '/<!-- oscompliance begin/,/<!-- oscompliance end -->/p' {{ osc_ossec_dir }}/etc/ossec.conf
+run files ls -la {{ osc_conf_dir }} {{ osc_state_dir }} {{ osc_log_dir }} {{ osc_bin_dir }} {{ osc_ops_dir }}
+run cron cat /etc/cron.d/oscompliance
+run agent-json cat {{ osc_conf_dir }}/agent.json
+run facts-tail tail -n 50 {{ osc_log_dir }}/facts.ndjson
+run audit-rules bash -c 'auditctl -l | grep oscompliance_'
+run selinux getenforce
+{% if osc_host.manager | default(false) %}
+run engine-log journalctl -u oscompliance-engine -n 500 --no-pager -o cat
+run engine-conf cat {{ osc_conf_dir }}/engine.conf
+run cluster {{ osc_ossec_dir }}/bin/cluster_control -l
+run group-members {{ osc_ossec_dir }}/bin/agent_groups -l -g {{ osc_agent_group | quote }}
+run group-conf cat {{ osc_ossec_dir }}/etc/shared/{{ osc_agent_group }}/agent.conf
+run rules sha256sum {{ osc_ossec_dir }}/etc/rules/oscompliance_facts_rules.xml
+run analysisd {{ osc_ossec_dir }}/bin/wazuh-analysisd -t
+{% else %}
+run shared-agent-conf cat {{ osc_ossec_dir }}/etc/shared/agent.conf
+{% endif %}
+{% if osc_host.dashboard | default(false) %}
+run dashboard-log journalctl -u wazuh-dashboard -n 300 --no-pager -o cat
+run plugins ls -la {{ osc_dashboard_dir }}/plugins
+{% endif %}
+if command -v oscompliance-doctor >/dev/null; then
+  NO_COLOR=1 run doctor oscompliance-doctor
+fi
+{% endif %}

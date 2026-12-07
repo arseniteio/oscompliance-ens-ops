@@ -1,0 +1,12 @@
+---
+- name: Uninstall from a Windows machine
+  ansible.builtin.include_tasks: windows.yml
+  when: osc_host.platform == 'windows'
+
+- name: Uninstall from a Docker host
+  ansible.builtin.include_tasks: docker.yml
+  when: osc_host.platform == 'docker'
+
+- name: Uninstall from a Linux host
+  ansible.builtin.include_tasks: linux.yml
+  when: osc_host.platform == 'linux' and osc_host.roles != ['wazuh_indexers']

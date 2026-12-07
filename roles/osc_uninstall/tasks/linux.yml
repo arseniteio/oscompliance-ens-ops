@@ -1,0 +1,63 @@
+---
+- name: Stage the release package
+  ansible.builtin.include_role:
+    name: osc_stage
+
+- name: Run install.sh uninstall
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: run_installer.yml
+  vars:
+    osc_run_label: install.sh uninstall
+    osc_run_chdir: "{{ osc_package.dir }}"
+    osc_run_argv: [install.sh, uninstall]
+    osc_run_env:
+      OSC_RELEASE: "{{ osc_version }}"
+      OSSEC: "{{ osc_ossec_dir }}"
+      DASHBOARD: "{{ osc_dashboard_dir }}"
+      INDEXER_CERTS: "{{ osc_indexer_certs_dir }}"
+      API_ADMIN: "{{ osc_wazuh_api_admin_user }}"
+      API_ADMIN_PASSWORD: "{{ osc_wazuh_api_admin_password if 'wazuh_master' in osc_host.roles else '' }}"
+      INDEXER_ADMIN_PASSWORD: "{{ osc_indexer_admin_password if 'wazuh_master' in osc_host.roles else '' }}"
+    osc_run_tolerate_failure: true
+  when: not ansible_check_mode
+
+# install.sh uninstall ends with augenrules --load, which fails where auditd
+# does not run, after everything else is removed. What is left on the host
+# decides the result, not the exit code alone.
+- name: Find what the uninstall left behind
+  ansible.builtin.shell:
+    cmd: |
+      for path in {{ osc_leftovers | map('quote') | join(' ') }}; do
+        [ -e "$path" ] && echo "$path"
+      done
+      grep -qsF '<!-- oscompliance begin -->' {{ osc_ossec_dir }}/etc/ossec.conf && echo "{{ osc_ossec_dir }}/etc/ossec.conf block"
+      true
+    executable: /bin/bash
+  register: osc_left_behind
+  changed_when: false
+  check_mode: false
+  vars:
+    osc_leftovers:
+      - "{{ osc_bin_dir }}/oscompliance-agent"
+      - "{{ osc_bin_dir }}/oscompliance-engine"
+      - /etc/cron.d/oscompliance
+      - /etc/systemd/system/oscompliance-engine.service
+      - "{{ osc_conf_dir }}"
+      - "{{ osc_dashboard_dir }}/plugins/powerEns"
+
+- name: Check that nothing was left behind
+  ansible.builtin.assert:
+    that:
+      - osc_left_behind.stdout_lines | length == 0
+    fail_msg: "install.sh uninstall exited {{ osc_run_result.rc }} and left {{ osc_left_behind.stdout_lines | join(', ') }}"
+    success_msg: "Removed{{ ' (install.sh exited ' ~ osc_run_result.rc ~ ' at its last step)' if osc_run_result.rc != 0 else '' }}"
+  when: not ansible_check_mode
+
+- name: Remove the staged packages and the release marker
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ osc_ops_dir }}/packages"
+    - "{{ osc_ops_dir }}/release.json"

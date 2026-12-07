@@ -1,0 +1,78 @@
+---
+- name: Stage the release package
+  ansible.builtin.include_role:
+    name: osc_stage
+
+- name: Remove the engine, the override and the plugin image
+  when: not ansible_check_mode
+  block:
+    - name: Resolve the engine indexer settings
+      ansible.builtin.include_role:
+        name: osc_common
+        tasks_from: engine_settings.yml
+
+    - name: Remove the engine users
+      ansible.builtin.include_role:
+        name: osc_common
+        tasks_from: run_installer.yml
+      vars:
+        osc_run_label: engine-users.sh remove
+        osc_run_chdir: "{{ osc_package.dir }}"
+        osc_run_argv: [wazuh/engine-users.sh, remove]
+        osc_run_env:
+          INDEXER_URL: "{{ osc_engine_indexer.url }}"
+          INDEXER_RESOLVE: "{{ osc_engine_indexer.resolve }}"
+          CERTS: "{{ osc_engine_indexer.certs }}"
+          INDEXER_CA: "{{ osc_engine_indexer.ca }}"
+          ENV_FILE: "{{ osc_conf_dir }}/engine.env"
+          API_ADMIN: "{{ osc_wazuh_api_admin_user }}"
+          API_ADMIN_PASSWORD: "{{ osc_wazuh_api_admin_password }}"
+
+    - name: Stop and remove the engine container
+      ansible.builtin.command:
+        argv: [docker, compose, -p, "{{ osc_docker_project }}", rm, -sf, oscompliance.engine]
+        chdir: "{{ osc_docker_dir }}"
+      changed_when: true
+
+    - name: Remove the override and the engine binary
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ osc_docker_dir }}/docker-compose.override.yml"
+        - "{{ osc_bin_dir }}/oscompliance-engine"
+
+    - name: Recreate the dashboard with the official image
+      ansible.builtin.command:
+        argv: [docker, compose, -p, "{{ osc_docker_project }}", up, -d, wazuh.dashboard]
+        chdir: "{{ osc_docker_dir }}"
+      changed_when: true
+
+    - name: Remove the plugin images
+      ansible.builtin.command:
+        argv: [docker, image, rm, "power-ens/wazuh-dashboard:local", "power-ens/wazuh-dashboard:previous"]
+      register: osc_image_rm
+      changed_when: osc_image_rm.rc == 0
+      failed_when: false
+
+    - name: Remove the rules and the group block, and restart the manager
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ osc_docker_project }}-wazuh.manager-1"
+          - sh
+          - -c
+          - >-
+            rm -f {{ osc_ossec_dir }}/etc/rules/oscompliance_facts_rules.xml &&
+            sed -i '/<!-- oscompliance begin/,/<!-- oscompliance end -->/d' {{ osc_ossec_dir }}/etc/shared/ens/agent.conf;
+            {{ osc_ossec_dir }}/bin/wazuh-control restart
+      changed_when: true
+
+- name: Remove the staged packages and the release marker
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ osc_ops_dir }}/packages"
+    - "{{ osc_ops_dir }}/release.json"
