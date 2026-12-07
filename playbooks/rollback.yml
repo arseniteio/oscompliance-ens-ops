@@ -1,0 +1,22 @@
+---
+# Reinstalls an earlier release on every host:
+#   ansible-playbook playbooks/rollback.yml -e osc_rollback_to=<release>
+# The release marker of each host names the release before the current one,
+# and verify.yml reports it. Read docs/en/runbooks/rollback.md first.
+- name: Check the rollback target
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check that the target release is given
+      ansible.builtin.assert:
+        that:
+          - osc_rollback_to | default('') is match('^[0-9]+\\.[0-9]+\\.[0-9]+$')
+        fail_msg: "Pass the release to go back to: -e osc_rollback_to=<release>, such as 2.0.1"
+        quiet: true
+
+- name: Deploy the earlier release
+  ansible.builtin.import_playbook: deploy.yml
+  vars:
+    osc_version: "{{ osc_rollback_to }}"
+    osc_allow_downgrade: true
+    osc_allow_untested_release: true

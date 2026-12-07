@@ -1,0 +1,25 @@
+---
+- name: Protect the folder of this repository
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: windows_ops_dir.yml
+
+- name: Archive the files the installer changes
+  ansible.windows.win_powershell:
+    parameters:
+      Destination: '{{ osc_windows_ops_dir }}\backups\{{ osc_backup_name }}.zip'
+      Keep: "{{ osc_backup_keep | int }}"
+      Paths:
+        - '{{ osc_windows_wazuh_dir }}\ossec.conf'
+        - '{{ osc_windows_data_dir }}\agent.json'
+        - '{{ osc_windows_install_dir }}\oscompliance-agent.exe'
+        - '{{ osc_windows_ops_dir }}\release.json'
+    script: |
+      param([string]$Destination, [int]$Keep, [string[]]$Paths)
+      $existing = @($Paths | Where-Object { Test-Path -LiteralPath $_ })
+      if ($existing.Count -eq 0) { $Ansible.Changed = $false; return }
+      New-Item -ItemType Directory -Force -Path (Split-Path $Destination) | Out-Null
+      Compress-Archive -LiteralPath $existing -DestinationPath $Destination -Force
+      Get-ChildItem -LiteralPath (Split-Path $Destination) -Filter *.zip | Sort-Object Name -Descending |
+        Select-Object -Skip $Keep | Remove-Item -Force
+      $existing

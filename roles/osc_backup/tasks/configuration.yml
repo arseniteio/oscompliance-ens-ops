@@ -1,0 +1,23 @@
+---
+# The engine user may read wazuh-ens-configuration, so its credentials export
+# the active configuration, the additional ENS systems and the history.
+- name: Export the configuration documents
+  ansible.builtin.include_role:
+    name: osc_common
+    tasks_from: indexer_query.yml
+  vars:
+    osc_query_path: wazuh-ens-configuration/_search?size=1000
+
+- name: Save the configuration documents
+  ansible.builtin.copy:
+    dest: "{{ osc_backup_dir }}/{{ osc_backup_name }}/wazuh-ens-configuration.json"
+    content: "{{ osc_query_result | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  when: osc_query_result.hits is defined
+
+- name: Warn when the configuration could not be exported
+  ansible.builtin.debug:
+    msg: "The ENS configuration could not be exported with the engine user: {{ osc_query_result.error | default('no answer') }}"
+  when: osc_query_result.hits is not defined

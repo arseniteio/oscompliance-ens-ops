@@ -1,0 +1,98 @@
+---
+- name: Create the backup folder
+  ansible.builtin.file:
+    path: "{{ osc_backup_dir }}/{{ osc_backup_name }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Copy the files out of the manager container
+  ansible.builtin.command:
+    argv:
+      - docker
+      - cp
+      - "{{ osc_docker_project }}-wazuh.manager-1:{{ item }}"
+      - "{{ osc_backup_dir }}/{{ osc_backup_name }}/manager-{{ item | basename }}"
+  loop:
+    - "{{ osc_ossec_dir }}/etc/rules/oscompliance_facts_rules.xml"
+    - "{{ osc_ossec_dir }}/etc/shared/ens/agent.conf"
+  register: osc_container_copy
+  changed_when: osc_container_copy.rc == 0
+  failed_when: false
+  when: osc_host.platform == 'docker'
+
+# The archive holds engine.env, so it stays readable by root only.
+- name: Archive the files the installers change
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      existing=()
+      for path in {{ osc_backup_paths | map('quote') | join(' ') }}; do
+        [ -e "$path" ] && existing+=("$path")
+      done
+      if [ -z "${existing[*]:-}" ]; then echo empty; exit 0; fi
+      umask 077
+      tar -czf {{ (osc_backup_dir ~ '/' ~ osc_backup_name ~ '/files.tgz') | quote }} --absolute-names "${existing[@]}"
+      printf '%s\n' "${existing[@]}"
+    executable: /bin/bash
+  register: osc_backup_archive
+  changed_when: osc_backup_archive.stdout != 'empty'
+  vars:
+    osc_backup_paths: "{{ osc_common_paths + (osc_server_paths if osc_host.manager | default(false) else [])
+      + (osc_dashboard_paths if osc_host.dashboard | default(false) else [])
+      + (osc_docker_paths if osc_host.platform == 'docker' else []) }}"
+    osc_common_paths:
+      - "{{ osc_conf_dir }}"
+      - "{{ osc_ossec_dir }}/etc/ossec.conf"
+      - /etc/cron.d/oscompliance
+      - "{{ osc_bin_dir }}/oscompliance-agent"
+      - "{{ osc_ops_dir }}/release.json"
+    osc_server_paths:
+      - "{{ osc_ossec_dir }}/etc/rules/oscompliance_facts_rules.xml"
+      - "{{ osc_ossec_dir }}/etc/shared/ens/agent.conf"
+      - /etc/systemd/system/oscompliance-engine.service
+      - "{{ osc_bin_dir }}/oscompliance-engine"
+      - "{{ osc_bin_dir }}/oscompliance-policy"
+    osc_dashboard_paths:
+      - "{{ osc_dashboard_dir }}/package.json"
+      - "{{ osc_dashboard_dir }}/plugins/powerEns"
+    osc_docker_paths:
+      - "{{ osc_docker_dir }}/docker-compose.override.yml"
+      - "{{ osc_bin_dir }}/oscompliance-engine"
+
+- name: Export the ENS configuration
+  ansible.builtin.include_tasks: configuration.yml
+  when:
+    - osc_host.roles | intersect(['wazuh_master', 'wazuh_docker']) | length > 0
+    - osc_host.engine_env
+
+- name: Write the backup manifest
+  ansible.builtin.copy:
+    dest: "{{ osc_backup_dir }}/{{ osc_backup_name }}/manifest.json"
+    content: "{{ osc_manifest | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    osc_manifest:
+      host: "{{ inventory_hostname }}"
+      roles: "{{ osc_host.roles }}"
+      release: "{{ osc_host.release }}"
+      target_release: "{{ osc_version }}"
+      created: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+      files: "{{ osc_backup_archive.stdout_lines | reject('equalto', 'empty') | list }}"
+
+- name: Remove the oldest backups
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      find {{ osc_backup_dir | quote }} -mindepth 1 -maxdepth 1 -type d -name '[0-9]*T*Z-*' | sort -r | tail -n +{{ osc_backup_keep | int + 1 }} \
+        | while IFS= read -r old; do rm -rf -- "$old"; echo "$old"; done
+    executable: /bin/bash
+  register: osc_backup_pruned
+  changed_when: osc_backup_pruned.stdout | length > 0
+
+- name: Report the backup
+  ansible.builtin.debug:
+    msg: "Backup in {{ osc_backup_dir }}/{{ osc_backup_name }}"

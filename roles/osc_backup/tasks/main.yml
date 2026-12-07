@@ -1,0 +1,12 @@
+---
+- name: Name the backup
+  ansible.builtin.set_fact:
+    osc_backup_name: "{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-{{ osc_host.release | default('none', true) }}"
+
+- name: Back up a Windows machine
+  ansible.builtin.include_tasks: windows.yml
+  when: osc_host.platform == 'windows'
+
+- name: Back up a Linux or Docker host
+  ansible.builtin.include_tasks: linux.yml
+  when: osc_host.platform in ['linux', 'docker'] and osc_host.roles != ['wazuh_indexers']
