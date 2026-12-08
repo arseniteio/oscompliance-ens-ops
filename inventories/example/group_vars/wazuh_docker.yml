@@ -1,0 +1,5 @@
+---
+# Folder of the official single-node docker-compose.yml and its project name
+# (docker compose ls).
+osc_docker_dir: /srv/wazuh-docker/single-node
+osc_docker_project: single-node

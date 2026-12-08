@@ -1,0 +1,7 @@
+---
+# Copy to vault.yml in this folder and run: ansible-vault encrypt vault.yml
+# Never commit it unencrypted. Remove the lines you set through the environment.
+osc_wazuh_api_admin_password: ""
+osc_indexer_admin_password: ""
+osc_engine_indexer_password: ""
+osc_engine_api_password: ""

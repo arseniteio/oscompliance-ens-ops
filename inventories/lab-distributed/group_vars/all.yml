@@ -1,0 +1,10 @@
+---
+osc_version: "2.1.0"
+osc_artifact_source: github
+osc_agent_group: ens
+osc_agent_batch: 1
+
+# auditd does not run in the lab containers.
+osc_require_auditd: false
+
+# Export the lab secrets before running a playbook; see docs/en/testing.md.

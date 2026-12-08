@@ -1,0 +1,26 @@
+---
+# Release installed on every host. Pin it; it is never resolved on its own.
+osc_version: "2.1.0"
+
+# github, or local for hosts without Internet access and release candidates:
+# osc_artifact_local_dir holds oscompliance-ens-wazuh/ and power-ens-wazuh/,
+# each with the assets and their SHA256SUMS.
+osc_artifact_source: github
+# osc_artifact_local_dir: /srv/oscompliance-releases/2.1.0
+
+# Wazuh group the audited machines join. It must be in the ENS scope.
+osc_agent_group: ens
+
+# Audited machines per batch after the canary.
+osc_agent_batch: "20%"
+
+# Leave empty to read the indexers from /etc/filebeat/filebeat.yml on the master.
+# osc_indexer_urls: https://10.0.0.11:9200,https://10.0.0.12:9200
+# osc_indexer_ca: /etc/filebeat/certs/root-ca.pem
+
+ansible_user: deploy
+
+# Secrets: copy vault.yml.example to vault.yml, fill it in and encrypt it with
+# ansible-vault encrypt, or export API_ADMIN_PASSWORD, OSC_INDEXER_PASSWORD,
+# OSC_WAZUH_API_PASSWORD and, without admin.pem on the master,
+# INDEXER_ADMIN_PASSWORD in the shell that runs the playbook.
